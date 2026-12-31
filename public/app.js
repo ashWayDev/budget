@@ -3,6 +3,7 @@ import {
   monthId, followingMonth, emptyMonth, summarize, createMonth, applyTemplate, newFund, summarizeFund,
   payCard, parseAmount, parseSheet, mergeItems, validate, newId, groupItems, visibleRows, moveGroup, moveRow,
 } from './logic.js';
+import { exportXlsx, importXlsx, BackupError } from './backup.js';
 import { newPair, pairLink, parsePairLink, openPair } from './pair.js';
 
 const KEY = 'budget';
@@ -644,8 +645,9 @@ function deleteMonth() {
 }
 
 async function exportBackup() {
-  const name = `budget-${new Date().toLocaleDateString('sv-SE')}.json`;
-  const file = new File([JSON.stringify(state, null, 2)], name, { type: 'application/json' });
+  const date = new Date().toLocaleDateString('sv-SE');
+  const name = `예산관리-${date}.xlsx`;
+  const file = new File([exportXlsx(state, date)], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   dialog.close();
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     try {
@@ -665,9 +667,21 @@ $('file').onchange = async (e) => {
   e.target.value = '';
   if (!file) return;
   let data = null;
-  try { data = validate(JSON.parse(await file.text())); } catch { /* 아래에서 안내 */ }
+  let skipped = [];
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b) { // zip으로 시작하면 엑셀, 아니면 예전 백업(json)
+      const read = await importXlsx(bytes);
+      data = validate(read.state);
+      skipped = read.skipped;
+    } else data = validate(JSON.parse(new TextDecoder().decode(bytes)));
+  } catch (error) {
+    if (error instanceof BackupError) return alert(error.message);
+  }
   if (!data) return alert('이 앱의 백업 파일이 아니에요.');
-  if (!confirm(`${data.months.length}개월 기록을 불러올까요? 지금 앱에 있는 내용은 모두 바뀌어요.`)) return;
+  const found = `${data.months.length}개월 기록${data.funds.length ? `, 별도 자금 ${data.funds.length}개` : ''}`;
+  const ignored = skipped.length ? ` 알아보지 못한 시트(${skipped.join(', ')})는 빠져요.` : '';
+  if (!confirm(`백업 파일을 불러올까요? (${found})${ignored} 지금 앱에 있는 내용은 모두 바뀌어요.`)) return;
   replaceState(data);
   commit();
 };

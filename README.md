@@ -13,6 +13,7 @@ npm test
 
 - `public/logic.js`: 계산, 템플릿, 그룹, 백업 형식 검사
 - `public/app.js`: 화면과 저장
+- `public/backup.js`, `public/xlsx.js`: 엑셀 백업 내보내기와 불러오기
 - `public/sw.js`: 오프라인 사용
 
 배포는 [docs/deploy.md](docs/deploy.md)를 따른다. `main`에 push하면 개발 주소, `v*` tag를 push하면 실제 주소에 올라간다.
