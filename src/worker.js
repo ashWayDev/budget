@@ -8,7 +8,10 @@ const SESSION = 12 * 60 * 60 * 1000;
 
 export default {
   async fetch(request, env) {
-    const id = new URL(request.url).pathname.match(/^\/api\/pair\/([0-9a-f]{32})$/)?.[1];
+    const { pathname } = new URL(request.url);
+    // 배포할 때마다 바뀌는 값. 켜 둔 앱이 새 버전이 나왔는지 확인한다.
+    if (pathname === '/api/version') return new Response(env.VERSION.id, { headers: { 'Cache-Control': 'no-store' } });
+    const id = pathname.match(/^\/api\/pair\/([0-9a-f]{32})$/)?.[1];
     if (!id) return new Response('Not found', { status: 404 });
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });
     return env.PAIRS.get(env.PAIRS.idFromName(id)).fetch(request);

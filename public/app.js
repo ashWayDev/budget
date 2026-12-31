@@ -556,7 +556,7 @@ function themePicker() {
 $('menu').onclick = () => {
   const entry = (textContent, onclick, className = '') => el('button', { textContent, onclick, className });
   const backup = remote ? [entry('닫기', () => dialog.close())] : [
-    isPhone ? entry('컴퓨터에서 보기', scanPair) : entry('휴대폰 기록 보기', showPair),
+    entry(isPhone ? '컴퓨터에서 보기' : '휴대폰 기록 보기', openPairing),
     entry('백업 파일 내보내기', exportBackup),
     entry('백업 파일 불러오기', () => { dialog.close(); $('file').click(); }),
     entry('닫기', () => dialog.close()),
@@ -692,7 +692,8 @@ const isPhone = matchMedia('(pointer: coarse)').matches;
 const socketBase = location.origin.replace(/^http/, 'ws');
 const LINK_TEXT = {
   phone: { connecting: '컴퓨터에 연결하는 중이에요', waiting: '컴퓨터를 기다리는 중이에요', linked: '컴퓨터와 연결됐어요. 이 화면을 켜 두세요' },
-  viewer: { connecting: '다시 연결하는 중이에요', waiting: '휴대폰 연결이 끊겼어요. 앱을 열어도 이어지지 않으면 연결을 끊고 QR을 다시 찍어 주세요', linked: '휴대폰과 연결됐어요. 고치면 휴대폰에 저장돼요', stalled: '휴대폰에 아직 저장되지 않았어요. 휴대폰에서 앱을 켜 주세요' },
+  viewer: { connecting: '다시 연결하는 중이에요', waiting: '휴대폰 연결이 끊겼어요. 앱을 열어도 이어지지 않으면 연결을 끊고 QR을 다시 찍어 주세요', linked: '휴대폰과 연결됐어요. 고치면 휴대폰에 저장돼요', stalled: '휴대폰에 아직 저장되지 않았어요. 휴대폰에서 앱을 켜 주세요',
+    outdated: '휴대폰 앱이 예전 버전이라 보기만 돼요. 휴대폰에서 앱을 완전히 껐다 켠 뒤 다시 연결해 주세요' },
 };
 let pair = null; // 지금 열린 연결
 let pairRole = null;
@@ -789,13 +790,13 @@ function whenIdle(work) {
   else work();
 }
 
-function sendState() {
-  if (pairRole === 'phone') pair?.send({ type: 'state', state, rev: phoneRev, saved: savedSeq });
+function sendState(rejected) {
+  if (pairRole === 'phone') pair?.send({ type: 'state', state, rev: phoneRev, saved: savedSeq, rejected });
 }
 
 function onEdit({ state: next, base, seq }) {
   const data = base === phoneRev && validate(next);
-  if (!data) return sendState();
+  if (!data) return sendState(seq);
   mergeState(data);
   if (!save()) return; // 답하지 않으면 컴퓨터가 저장되지 않았다고 알린다
   savedSeq = seq;
@@ -803,8 +804,9 @@ function onEdit({ state: next, base, seq }) {
 }
 
 function updateLock(stalled = false) {
-  locked = stalled || viewerStatus !== 'linked';
-  setLinkBar(viewerStatus === 'linked' && stalled ? 'stalled' : viewerStatus);
+  const outdated = baseRev === undefined; // rev를 보내지 않는 예전 앱은 수정을 받지 못한다
+  locked = stalled || outdated || viewerStatus !== 'linked';
+  setLinkBar(viewerStatus !== 'linked' ? viewerStatus : outdated ? 'outdated' : stalled ? 'stalled' : 'linked');
   render();
 }
 
@@ -833,7 +835,7 @@ function onSaved(seq) {
   if (locked) updateLock();
 }
 
-function onPhoneState({ state: next, rev, saved }) {
+function onPhoneState({ state: next, rev, saved, rejected }) {
   const data = validate(next);
   if (!data) return;
   if (!remote) {
@@ -843,7 +845,7 @@ function onPhoneState({ state: next, rev, saved }) {
     replaceState(data);
     return updateLock();
   }
-  if (pending && saved < pending.seq && rev === baseRev) {
+  if (pending && saved < pending.seq && rev === baseRev && rejected !== pending.seq) {
     // 끊긴 사이 전해지지 않은 수정이다. 휴대폰은 그대로이니 다시 보낸다.
     pair.send(pending);
     waitForSave();
@@ -914,7 +916,7 @@ function sharePhone(code) {
   setLinkBar('connecting');
   pair = openPair(code, 'phone', socketBase, {
     onStatus: setLinkBar,
-    onJoin: sendState,
+    onJoin: () => sendState(),
     onMessage(message) {
       if (message.type === 'end') return endPair('컴퓨터에서 연결을 끊었어요.');
       if (message.type === 'edit') whenIdle(() => onEdit(message));
@@ -930,6 +932,39 @@ if (location.hash.startsWith('#pair=')) {
   openDialog('앱에서 찍어 주세요',
     el('p', { textContent: '기록은 홈 화면의 예산관리 앱에 있어요. 앱을 열고 ⋯ 메뉴의 ‘컴퓨터에서 보기’로 QR을 찍어 주세요.' }),
     el('div', { className: 'buttons' }, el('button', { className: 'primary', textContent: '확인', onclick: () => dialog.close() })));
+}
+
+// ---------- 새 버전 ----------
+// 홈 화면 앱은 며칠씩 켜진 채로 남아 있어서, 다시 열 때와 연결하기 전에 새 버전이 있으면 새로 고친다.
+const RESUME = 'budget-open-pairing';
+const fetchVersion = async () => {
+  try {
+    const response = await fetch('/api/version', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+    return response.ok ? await response.text() : null;
+  } catch { return null; } // 인터넷이 안 되면 지금 버전을 그대로 쓴다
+};
+const loadedVersion = fetchVersion();
+async function hasUpdate() {
+  const [loaded, latest] = await Promise.all([loadedVersion, fetchVersion()]);
+  return Boolean(loaded && latest && loaded !== latest);
+}
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || pair || !(await hasUpdate())) return;
+  if (!pair && !dialog.open && !dragging) location.reload();
+});
+
+async function openPairing() {
+  if (await hasUpdate()) {
+    sessionStorage.setItem(RESUME, '1');
+    location.reload();
+  } else if (isPhone) scanPair();
+  else showPair();
+}
+if (sessionStorage.getItem(RESUME)) {
+  sessionStorage.removeItem(RESUME);
+  if (isPhone) scanPair();
+  else showPair();
 }
 
 // ---------- 설치 ----------

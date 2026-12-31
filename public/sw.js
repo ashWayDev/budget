@@ -1,5 +1,5 @@
 // 오프라인용 사본. 인터넷이 되면 최신 파일을, 안 되면 사본을 쓴다.
-const CACHE = 'budget-v3';
+const CACHE = 'budget-v4';
 const FILES = ['./', 'style.css', 'app.js', 'logic.js', 'pair.js', 'backup.js', 'xlsx.js', 'vendor/qr/index.js', 'vendor/qr/decode.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -11,7 +11,8 @@ self.addEventListener('activate', (e) => {
     .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {

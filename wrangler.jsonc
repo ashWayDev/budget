@@ -9,6 +9,7 @@
   "main": "src/worker.js",
   "assets": { "directory": "./public", "run_worker_first": ["/api/*"] },
   // PAIRS: 컴퓨터와 휴대폰의 연결. 연결 하나가 Durable Object 하나다(src/worker.js).
+  "version_metadata": { "binding": "VERSION" },
   "durable_objects": { "bindings": [{ "name": "PAIRS", "class_name": "Pair" }] },
   // 클래스 이름을 바꾸거나 지울 때는 지우지 말고 새 tag를 아래에 덧붙인다.
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Pair"] }],
@@ -18,6 +19,7 @@
     "production": {
       "name": "budget",
       "routes": [{ "pattern": "budget.ashway.space", "custom_domain": true }],
+      "version_metadata": { "binding": "VERSION" },
       "durable_objects": { "bindings": [{ "name": "PAIRS", "class_name": "Pair" }] }
     }
   }
