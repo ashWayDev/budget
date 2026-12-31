@@ -1,4 +1,4 @@
-// 휴대폰과 컴퓨터를 이어 주는 중계. 화면 파일은 public/ 에서 바로 서빙되고, /api/* 만 여기로 온다.
+// 휴대폰과 컴퓨터를 이어 주는 중계. 화면 파일은 public/ 에서 바로 서빙되고, 첫 화면(/)과 /api/* 만 여기로 온다.
 // 기록은 두 브라우저가 QR 안의 열쇠로 암호화해 주고받는다. 이 코드는 내용을 볼 수 없고 저장하지도 않는다.
 import { DurableObject } from 'cloudflare:workers';
 
@@ -8,7 +8,9 @@ const SESSION = 12 * 60 * 60 * 1000;
 
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
+    if (pathname === '/') return home(request, env, url);
     // 배포할 때마다 바뀌는 값. 켜 둔 앱이 새 버전이 나왔는지 확인한다.
     if (pathname === '/api/version') return new Response(env.VERSION.id, { headers: { 'Cache-Control': 'no-store' } });
     const id = pathname.match(/^\/api\/pair\/([0-9a-f]{32})$/)?.[1];
@@ -17,6 +19,19 @@ export default {
     return env.PAIRS.get(env.PAIRS.idFromName(id)).fetch(request);
   },
 };
+
+// http로 열면 QR 연결과 오프라인 사용이 안 되고 기록도 따로 저장되므로 https로 넘긴다.
+// 방문한 방식은 Cloudflare가 붙이는 cf-visitor로 안다. 로컬 서버에는 없어서 넘기지 않는다.
+async function home(request, env, url) {
+  if (request.headers.get('cf-visitor')?.includes('"http"')) {
+    url.protocol = 'https:';
+    return Response.redirect(url.href, 301);
+  }
+  const page = await env.ASSETS.fetch(request);
+  const response = new Response(page.body, page);
+  response.headers.set('Strict-Transport-Security', 'max-age=31536000'); // 다음부터는 브라우저가 알아서 https로 연다
+  return response;
+}
 
 // 연결 하나가 Durable Object 하나다. 컴퓨터(viewer)와 휴대폰(phone)이 한 대씩 들어온다.
 export class Pair extends DurableObject {
