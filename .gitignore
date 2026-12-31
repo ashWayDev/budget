@@ -7,4 +7,4 @@ node_modules/
 
 # 앱에서 내보낸 백업에는 개인 금액이 들어 있다
 budget-*.json
-예산관리-*.xlsx
+예산관리*.xlsx

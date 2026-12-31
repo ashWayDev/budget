@@ -646,7 +646,7 @@ function deleteMonth() {
 
 async function exportBackup() {
   const date = new Date().toLocaleDateString('sv-SE');
-  const name = `예산관리-${date}.xlsx`;
+  const name = '예산관리.xlsx'; // 늘 같은 이름이라 저장할 때 이전 백업을 대치할 수 있다. 날짜는 요약 시트에 있다
   const file = new File([exportXlsx(state, date)], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   dialog.close();
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
