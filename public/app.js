@@ -747,9 +747,14 @@ async function showPair() {
   const { default: encodeQR } = await import('./vendor/qr/index.js');
   endPair();
   const code = newPair();
-  const picture = el('div', { className: 'qr', innerHTML: encodeQR(pairLink(code, location.origin), 'svg', { ecc: 'medium', border: 2 }) });
-  picture.setAttribute('role', 'img');
-  picture.setAttribute('aria-label', '연결용 QR 코드');
+  const picture = el('div', { className: 'qr' }, el('p', { textContent: 'QR을 준비하고 있어요…' }));
+  // 서버에 접속하기 전에 QR을 보여 주면, 휴대폰이 먼저 들어와 연결에 실패할 수 있다.
+  const showCode = () => {
+    if (picture.querySelector('svg')) return;
+    picture.innerHTML = encodeQR(pairLink(code, location.origin), 'svg', { ecc: 'medium', border: 2 });
+    picture.setAttribute('role', 'img');
+    picture.setAttribute('aria-label', '연결용 QR 코드');
+  };
   openDialog('휴대폰 기록 보기',
     el('p', { className: 'label', textContent: '휴대폰의 예산관리 앱에서 ⋯ 메뉴의 ‘컴퓨터에서 보기’를 누르고 이 QR을 찍으세요. 휴대폰 기본 카메라로는 연결되지 않아요.' }),
     picture,
@@ -757,7 +762,11 @@ async function showPair() {
   dialogCleanup = () => { if (!remote) endPair(); };
   pairRole = 'viewer';
   pair = openPair(code, 'viewer', socketBase, {
-    onStatus(status) { viewerStatus = status; if (remote) updateLock(); },
+    onStatus(status) {
+      viewerStatus = status;
+      if (status === 'waiting') showCode();
+      if (remote) updateLock();
+    },
     onMessage(message) {
       if (message.type === 'end') return endPair('휴대폰에서 연결을 끊었어요.');
       if (message.type === 'saved') return onSaved(message.seq);
