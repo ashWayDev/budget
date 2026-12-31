@@ -3,6 +3,7 @@ import {
   monthId, followingMonth, emptyMonth, summarize, createMonth, applyTemplate, newFund, summarizeFund,
   payCard, parseAmount, parseSheet, mergeItems, validate, newId, groupItems, visibleRows, moveGroup, moveRow,
 } from './logic.js';
+import { newPair, pairLink, parsePairLink, openPair } from './pair.js';
 
 const KEY = 'budget';
 const $ = (id) => document.getElementById(id);
@@ -37,6 +38,7 @@ const COLLAPSED = `${KEY}-collapsed`;
 let collapsed = new Set();
 try { collapsed = new Set(JSON.parse(localStorage.getItem(COLLAPSED)) ?? []); } catch { /* 모두 펼친 상태로 시작 */ }
 
+let remote = false; // 컴퓨터에서 휴대폰의 기록을 보는 중인지
 let view = 'month'; // 'month', 'template', 또는 별도 자금의 id
 const current = () => state.months[index];
 const fund = () => state.funds.find((f) => f.id === view);
@@ -59,12 +61,14 @@ function replaceState(next) {
 }
 
 function commit() {
+  if (remote) return render(); // 휴대폰의 기록을 보는 중에는 이 기기에 아무것도 저장하지 않는다
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch {
     alert('휴대폰에 저장하지 못했어요. 저장 공간을 확인해 주세요.');
   }
   render();
+  sendState();
 }
 
 // ---------- 금액 입력칸 ----------
@@ -91,7 +95,9 @@ function render() {
   const month = current();
   const { items } = list();
   const where = kind();
-  const canEdit = where === 'template' || editing;
+  const canEdit = !remote && (where === 'template' || editing);
+  document.body.classList.toggle('remote', remote);
+  for (const id of ['cash', 'card', 'received']) $(id).readOnly = remote;
   for (const node of document.querySelectorAll('[data-in]'))
     node.classList.toggle('off', !node.dataset.in.split(' ').includes(where));
 
@@ -158,6 +164,7 @@ function itemRow(item, position, canEdit) {
   button.prepend(check);
   button.setAttribute('role', 'checkbox');
   button.setAttribute('aria-checked', item.paid);
+  button.disabled = remote;
   button.onclick = () => {
     item.paid = !item.paid;
     commit();
@@ -176,7 +183,7 @@ function groupRow(group, canEdit) {
   const toggle = () => {
     if (open) collapsed.add(group.name);
     else collapsed.delete(group.name);
-    try { localStorage.setItem(COLLAPSED, JSON.stringify([...collapsed])); } catch { /* 접힘 상태만 저장되지 않는다 */ }
+    if (!remote) try { localStorage.setItem(COLLAPSED, JSON.stringify([...collapsed])); } catch { /* 접힘 상태만 저장되지 않는다 */ }
     render();
     [...document.querySelectorAll('[data-toggle]')].find((n) => n.dataset.toggle === group.name)?.focus({ preventScroll: true });
   };
@@ -218,7 +225,7 @@ function renderMonths() {
       el('span', { textContent: monthName(month.id) }),
       el('span', { className: 'label', textContent: `여분 ${won(summarize(month).spare)}` }));
     if (i === index && kind() === 'month') open.setAttribute('aria-current', 'page');
-    const pin = el('button', { className: 'pin', innerHTML: PIN });
+    const pin = el('button', { className: 'pin local-only', innerHTML: PIN });
     pin.dataset.pin = month.id;
     pin.setAttribute('aria-label', `${monthName(month.id)} 고정`);
     pin.setAttribute('aria-pressed', month.pinned === true);
@@ -257,6 +264,7 @@ function renderTabs() {
   };
   const add = el('button', { textContent: '+', onclick: addFund });
   add.setAttribute('aria-label', '별도 자금 추가');
+  add.className = 'local-only';
   const { scrollLeft } = $('tabs');
   $('tabs').replaceChildren(tab(state.baseName, 'month'), ...state.funds.map((f) => tab(f.name, f.id)), add);
   $('tabs').scrollLeft = scrollLeft;
@@ -347,7 +355,16 @@ function startDrag(start, handle, { units, from, drop }) {
 const dialog = $('dialog');
 dialog.onclick = (e) => { if (e.target === dialog) dialog.close(); };
 
+let dialogCleanup = null; // 창이 닫히거나 다른 내용으로 바뀔 때 할 정리(카메라 끄기 등)
+function cleanDialog() {
+  const cleanup = dialogCleanup;
+  dialogCleanup = null;
+  cleanup?.();
+}
+dialog.addEventListener('close', () => { if (!dialog.open) cleanDialog(); });
+
 function openDialog(title, ...content) {
+  cleanDialog();
   const heading = el('h2', { id: 'dialog-title', textContent: title });
   dialog.setAttribute('aria-labelledby', 'dialog-title');
   dialog.replaceChildren(heading, ...content);
@@ -515,6 +532,7 @@ function themePicker() {
 $('menu').onclick = () => {
   const entry = (textContent, onclick, className = '') => el('button', { textContent, onclick, className });
   const backup = [
+    isPhone ? entry('컴퓨터에서 보기', scanPair) : entry('휴대폰 기록 보기', showPair),
     entry('백업 파일 내보내기', exportBackup),
     entry('백업 파일 불러오기', () => { dialog.close(); $('file').click(); }),
     entry('닫기', () => dialog.close()),
@@ -631,6 +649,175 @@ $('file').onchange = async (e) => {
   commit();
 };
 
+// ---------- 컴퓨터에서 휴대폰 기록 보기 ----------
+// 컴퓨터가 QR을 띄우고 휴대폰 앱이 찍는다. 기록은 휴대폰에만 있고 컴퓨터는 받아서 보여 주기만 한다.
+const isPhone = matchMedia('(pointer: coarse)').matches;
+const socketBase = location.origin.replace(/^http/, 'ws');
+const LINK_TEXT = {
+  phone: { connecting: '컴퓨터에 연결하는 중이에요', waiting: '컴퓨터를 기다리는 중이에요', linked: '컴퓨터에서 보고 있어요. 이 화면을 켜 두세요' },
+  viewer: { connecting: '다시 연결하는 중이에요', waiting: '휴대폰 연결이 끊겼어요. 앱을 열어도 이어지지 않으면 연결을 끊고 QR을 다시 찍어 주세요', linked: '휴대폰의 기록을 보고 있어요' },
+};
+let pair = null; // 지금 열린 연결
+let pairRole = null;
+let wakeLock = null;
+
+function setLinkBar(status) {
+  $('link-bar').hidden = !status;
+  $('link-text').textContent = status ? LINK_TEXT[pairRole][status] : '';
+}
+
+async function keepAwake() {
+  if (pairRole !== 'phone' || document.hidden) return;
+  try {
+    const lock = await navigator.wakeLock?.request('screen');
+    if (pairRole === 'phone') wakeLock = lock;
+    else lock?.release();
+  } catch { /* 지원하지 않으면 화면이 저절로 꺼질 수 있다 */ }
+}
+
+function endPair(message) {
+  pair?.close();
+  pair = null;
+  pairRole = null;
+  wakeLock?.release();
+  wakeLock = null;
+  setLinkBar(null);
+  if (remote) {
+    remote = false;
+    replaceState(load());
+  }
+  if (message) alert(message);
+}
+
+$('link-end').onclick = () => {
+  pair?.send({ type: 'end' });
+  endPair();
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !pair) return;
+  pair.wake();
+  keepAwake();
+});
+
+// 컴퓨터: QR을 띄우고 기다린다
+async function showPair() {
+  const { default: encodeQR } = await import('./vendor/qr/index.js');
+  endPair();
+  const code = newPair();
+  const picture = el('div', { className: 'qr', innerHTML: encodeQR(pairLink(code, location.origin), 'svg', { ecc: 'medium', border: 2 }) });
+  picture.setAttribute('role', 'img');
+  picture.setAttribute('aria-label', '연결용 QR 코드');
+  openDialog('휴대폰 기록 보기',
+    el('p', { className: 'label', textContent: '휴대폰의 예산관리 앱에서 ⋯ 메뉴의 ‘컴퓨터에서 보기’를 누르고 이 QR을 찍으세요. 휴대폰 기본 카메라로는 연결되지 않아요.' }),
+    picture,
+    el('div', { className: 'buttons' }, el('button', { textContent: '취소', onclick: () => dialog.close() })));
+  dialogCleanup = () => { if (!remote) endPair(); };
+  pairRole = 'viewer';
+  pair = openPair(code, 'viewer', socketBase, {
+    onStatus: (status) => { if (remote) setLinkBar(status); },
+    onMessage(message) {
+      if (message.type === 'end') return endPair('휴대폰에서 연결을 끊었어요.');
+      const data = message.type === 'state' && validate(message.state);
+      if (data) showRemote(data);
+    },
+    onEnd() {
+      const wasRemote = remote;
+      endPair();
+      dialog.close();
+      alert(wasRemote ? '연결 시간이 끝났어요. 다시 연결해 주세요.' : 'QR 시간이 끝났어요. 다시 열어 주세요.');
+    },
+  });
+}
+
+// 받은 기록으로 바꾸되, 보고 있던 달과 탭은 유지한다
+function showRemote(data) {
+  if (!remote) {
+    remote = true;
+    replaceState(data);
+    setLinkBar('linked');
+    return;
+  }
+  const monthId = current().id;
+  const tab = state.funds.findIndex((f) => f.id === view);
+  state = data;
+  index = state.months.findIndex((m) => m.id === monthId);
+  if (index < 0) index = state.months.length - 1;
+  if (view !== 'month') view = state.funds[tab]?.id ?? 'month';
+  render();
+}
+
+// 휴대폰: 카메라로 QR을 찍는다
+async function scanPair() {
+  const video = el('video', { muted: true, playsInline: true, className: 'camera' });
+  const note = el('p', { className: 'label', textContent: '컴퓨터에서 같은 주소를 열고 ⋯ 메뉴의 ‘휴대폰 기록 보기’를 누르면 QR이 나와요.' });
+  note.setAttribute('role', 'status');
+  openDialog('컴퓨터에서 보기', note, video,
+    el('div', { className: 'buttons' }, el('button', { textContent: '취소', onclick: () => dialog.close() })));
+  let stream = null;
+  let active = true;
+  dialogCleanup = () => {
+    active = false;
+    stream?.getTracks().forEach((track) => track.stop());
+  };
+  try {
+    const [{ default: decodeQR }, camera] = await Promise.all([
+      import('./vendor/qr/decode.js'),
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }),
+    ]);
+    stream = camera;
+    if (!active) return camera.getTracks().forEach((track) => track.stop());
+    video.srcObject = camera;
+    await video.play();
+    const canvas = el('canvas');
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    while (active) {
+      const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight, 1));
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      let text = null;
+      if (canvas.width) {
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        try { text = decodeQR(context.getImageData(0, 0, canvas.width, canvas.height)); } catch { /* 아직 QR이 보이지 않는다 */ }
+      }
+      const code = text && parsePairLink(text, location.origin);
+      if (code) {
+        cleanDialog(); // 닫힘 이벤트를 기다리지 않고 카메라를 바로 끈다
+        dialog.close();
+        return sharePhone(code);
+      }
+      if (text) note.textContent = '이 앱의 QR이 아니에요. 컴퓨터에서도 같은 주소를 열었는지 확인해 주세요.';
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+  } catch {
+    if (active) note.textContent = '카메라를 켜지 못했어요. 카메라 권한을 허용했는지 확인해 주세요.';
+  }
+}
+
+function sharePhone(code) {
+  endPair();
+  pairRole = 'phone';
+  setLinkBar('connecting');
+  pair = openPair(code, 'phone', socketBase, {
+    onStatus: setLinkBar,
+    onJoin: sendState,
+    onMessage(message) { if (message.type === 'end') endPair('컴퓨터에서 연결을 끊었어요.'); },
+    onEnd: (reason) => endPair(reason === 'taken' ? '이미 다른 휴대폰이 연결한 QR이에요.' : 'QR 시간이 끝났어요. 컴퓨터에서 다시 열어 주세요.'),
+  });
+  keepAwake();
+}
+
+function sendState() {
+  if (pairRole === 'phone') pair?.send({ type: 'state', state });
+}
+
+// 기본 카메라로 QR을 찍으면 브라우저 탭이 열린다. 기록은 홈 화면 앱에 있으므로 앱에서 찍도록 안내한다.
+if (location.hash.startsWith('#pair=')) {
+  history.replaceState(null, '', location.pathname);
+  openDialog('앱에서 찍어 주세요',
+    el('p', { textContent: '기록은 홈 화면의 예산관리 앱에 있어요. 앱을 열고 ⋯ 메뉴의 ‘컴퓨터에서 보기’로 QR을 찍어 주세요.' }),
+    el('div', { className: 'buttons' }, el('button', { className: 'primary', textContent: '확인', onclick: () => dialog.close() })));
+}
+
 // ---------- 설치 ----------
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
@@ -664,7 +851,7 @@ addEventListener('beforeinstallprompt', (e) => {
 
 // 같은 앱이 두 곳에 열려 있을 때 오래된 내용으로 덮어쓰지 않게 한다.
 addEventListener('storage', (e) => {
-  if (e.key !== KEY || !e.newValue) return;
+  if (remote || e.key !== KEY || !e.newValue) return;
   replaceState(load());
 });
 

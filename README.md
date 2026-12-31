@@ -16,3 +16,11 @@ npm test
 - `public/sw.js`: 오프라인 사용
 
 배포는 [docs/deploy.md](docs/deploy.md)를 따른다. `main`에 push하면 개발 주소, `v*` tag를 push하면 실제 주소에 올라간다.
+
+## 컴퓨터에서 보기
+
+컴퓨터의 ⋯ 메뉴 "휴대폰 기록 보기"로 QR을 띄우고, 휴대폰 앱의 ⋯ 메뉴 "컴퓨터에서 보기"로 찍는다. 컴퓨터에서는 조회만 되고 저장하지 않는다.
+
+기록은 QR 안의 열쇠로 암호화되어 `src/worker.js`의 중계를 지나간다. 열쇠는 서버로 가지 않으므로 중계는 내용을 볼 수 없다. 연결은 최대 12시간이다.
+
+`public/vendor/qr`은 npm `qr` 패키지의 `index.js`, `decode.js`를 그대로 복사한 것이다.

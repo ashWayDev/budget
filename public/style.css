@@ -145,3 +145,14 @@ dialog select { height: 49px; }
   #open-months, #backdrop { display: none !important; }
   h1 { padding-left: 12px; }
 }
+
+/* 컴퓨터에서 휴대폰 기록 보기 */
+.remote .local-only { display: none !important; }
+.remote .item:disabled { opacity: 1; }
+#link-bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px; padding: calc(env(safe-area-inset-top) + 8px) 16px 8px; background: var(--accent); color: var(--on-accent); font-size: 14px; }
+#link-text { flex: 1; }
+#link-end { flex: none; min-height: 44px; font-weight: 600; text-decoration: underline; }
+#link-bar:not([hidden]) + header { padding-top: 8px; }
+.qr { margin: 16px auto; max-width: 260px; padding: 8px; border-radius: 12px; background: #fff; }
+.qr svg { display: block; width: 100%; height: auto; }
+.camera { display: block; width: 100%; aspect-ratio: 1; margin: 12px 0; border-radius: 12px; object-fit: cover; background: #000; }

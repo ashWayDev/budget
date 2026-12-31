@@ -5,7 +5,7 @@
 | 개발 | `main`에 push | `budget-dev` | https://dev-budget.ashway.space |
 | production | `v*` tag를 push | `budget` | https://budget.ashway.space |
 
-`.github/workflows/deploy.yml`이 `npm run check`를 통과한 뒤 배포한다. 서버 코드 없이 `public/`의 파일만 올린다.
+`.github/workflows/deploy.yml`이 `npm run check`를 통과한 뒤 배포한다. `public/`의 파일과, 컴퓨터와 휴대폰을 이어 주는 중계(`src/worker.js`)를 올린다.
 
 입력한 내용은 주소마다 따로 저장된다. 개발 주소에 쓴 내용은 production에서 보이지 않는다.
 
