@@ -49,8 +49,11 @@ try { applyTheme(localStorage.getItem('budget-theme') || ''); } catch { /* 시�
 <nav id="tabs" data-in="month fund" aria-label="돈의 종류"></nav>
 <main>
   <section id="install" class="notice" data-in="month" hidden>
-    <p>홈 화면에 추가한 앱에서 사용해 주세요. 여기에 입력한 내용은 앱으로 옮겨지지 않아요.</p>
-    <button id="install-btn"></button>
+    <details id="install-more" open>
+      <summary><span id="install-title"></span><span class="arrow" aria-hidden="true">›</span></summary>
+      <p id="install-text"></p>
+      <button id="install-btn"></button>
+    </details>
   </section>
 
   <section class="hero" data-in="month fund" aria-live="polite">

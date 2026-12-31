@@ -93,6 +93,10 @@ main { padding: 8px 16px calc(env(safe-area-inset-bottom) + 32px); display: grid
 .actions { margin-top: 12px; }
 .notice { background: var(--surface); border-radius: 14px; padding: 14px 16px; font-size: 15px; }
 .notice button { color: var(--accent); font-weight: 600; min-height: 44px; }
+.notice summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; margin: -10px 0; cursor: pointer; list-style: none; }
+.notice summary::-webkit-details-marker { display: none; }
+.notice [open] .arrow { transform: rotate(90deg); }
+.notice p { margin-top: 1.5em; white-space: pre-line; }
 dialog {
   margin: 12vh auto auto; width: min(420px, calc(100vw - 32px)); max-height: 80vh; overflow: auto;
   border: 0; border-radius: 18px; padding: 20px; background: var(--surface); color: var(--text);

@@ -1049,23 +1049,36 @@ function openInChrome() {
   location.href = chromeLink(href, isIOS);
 }
 
+// 브라우저로만 쓰려는 사람은 안내를 접어 둘 수 있다. 접은 상태는 다음에 열 때도 이어진다.
+const INSTALL_FOLDED = 'budget-install-folded';
+try { $('install-more').open = !localStorage.getItem(INSTALL_FOLDED); } catch { /* 펼친 상태로 시작 */ }
+$('install-more').ontoggle = () => {
+  try {
+    if ($('install-more').open) localStorage.removeItem(INSTALL_FOLDED);
+    else localStorage.setItem(INSTALL_FOLDED, '1');
+  } catch { /* 접힘 상태만 저장되지 않는다 */ }
+};
+
+const WHY_INSTALL = `앱으로 추가해야 기록이 이 ${isPhone ? '휴대폰' : '컴퓨터'}에 안전하게 저장돼요. 브라우저에서만 쓰면 기록이 지워질 수 있어요.`;
+function showInstall(title, text, label, onclick) {
+  $('install').hidden = false;
+  $('install-title').textContent = title;
+  $('install-text').textContent = text;
+  $('install-btn').textContent = label;
+  $('install-btn').onclick = onclick;
+}
+
 if (toChrome) {
-  $('install').hidden = false;
-  $('install').querySelector('p').textContent = '크롬에서 열면 홈 화면에 추가할 수 있어요. 여기에 입력한 내용은 크롬으로 옮겨지지 않아요.';
-  $('install-btn').textContent = '크롬으로 열기';
-  $('install-btn').onclick = openInChrome;
+  showInstall('크롬에서 열어 홈 화면에 추가해 주세요.',
+    `${WHY_INSTALL}\n여기에 입력한 내용은 크롬으로 옮겨지지 않아요.`, '크롬으로 열기', openInChrome);
 } else if (!standalone && isIOS) {
-  $('install').hidden = false;
-  $('install-btn').textContent = '설치 방법 보기';
-  $('install-btn').onclick = showInstallSteps;
+  showInstall('홈 화면에 추가한 앱에서 사용해 주세요.',
+    `${WHY_INSTALL}\n여기에 입력한 내용은 앱으로 옮겨지지 않아요.`, '설치 방법 보기', showInstallSteps);
 }
 addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   if (toChrome) return;
-  $('install').hidden = false;
-  $('install').querySelector('p').textContent = '홈 화면에 설치하면 앱처럼 쓸 수 있어요.';
-  $('install-btn').textContent = '설치하기';
-  $('install-btn').onclick = () => { $('install').hidden = true; e.prompt(); };
+  showInstall('홈 화면에 앱으로 추가해 주세요.', WHY_INSTALL, '설치하기', () => { $('install').hidden = true; e.prompt(); });
 });
 
 // 같은 앱이 두 곳에 열려 있을 때 오래된 내용으로 덮어쓰지 않게 한다.
