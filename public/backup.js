@@ -1,6 +1,6 @@
 // 백업 엑셀의 모양. 시트 하나가 한 달, 템플릿, 별도 자금 하나씩이고 맨 앞에 요약이 있다.
 // 불러올 때는 칸 위치가 아니라 '현금', '항목' 같은 이름으로 찾으므로 줄을 늘리거나 옮겨도 된다.
-import { BASE_NAME, summarize, summarizeFund, groupItems } from './logic.js';
+import { BASE_NAME, summarize, summarizeFund, groupItems, spentOf, setSpent } from './logic.js';
 import { writeXlsx, readXlsx } from './xlsx.js';
 
 const SUMMARY = '예산관리 백업';
@@ -20,7 +20,7 @@ const side = (name) => `<${name} style="thin"><color rgb="${LINE}"/></${name}>`;
 const STYLES = [
   ['plain', 0, 0, 0, 0, ''], ['title', 1, 2, 0, 0, 'left'], ['note', 2, 0, 0, 0, 'left'],
   ['head', 3, 2, 1, 0, 'left'], ['headRight', 3, 2, 1, 0, 'right'], ['headCenter', 3, 2, 1, 0, 'center'],
-  ['label', 0, 3, 1, 0, 'left'], ['text', 0, 0, 1, 49, 'left'], ['money', 0, 0, 1, 164, 'right'], ['mark', 0, 0, 1, 0, 'center'],
+  ['label', 0, 3, 1, 0, 'left'], ['text', 0, 0, 1, 49, 'left'], ['money', 0, 0, 1, 164, 'right'], ['mark', 0, 0, 1, 164, 'center'],
   ['sum', 0, 3, 1, 164, 'right'], ['totalLabel', 4, 3, 1, 0, 'left'], ['total', 4, 3, 1, 164, 'right'],
   ['link', 5, 0, 1, 0, 'left'], ['value', 0, 0, 1, 49, 'right'],
 ];
@@ -55,23 +55,24 @@ function listSheet({ name, title, note, tab, facts, items, mark }) {
     blank,
     row(['그룹', 'head'], ['항목', 'head'], ['금액', 'headRight'], ...(mark ? [[mark, 'headCenter']] : [])),
     ...[...groupItems(items).flatMap((g) => g.items), null, null, null].map((i) => row(
-      [i?.group || null, 'text'], [i?.name ?? null, 'text'], [i?.amount ?? null, 'money'], ...(mark ? [[i?.paid ? 'O' : null, 'mark']] : []))),
+      [i?.group || null, 'text'], [i?.name ?? null, 'text'], [i?.amount ?? null, 'money'], ...(mark ? [[i?.paid ? 'O' : (i && spentOf(i)) || null, 'mark']] : []))),
   ];
   return {
-    name, tab, rows, widths: [18, 28, 18, 11].slice(0, width),
+    name, tab, rows, widths: [18, 28, 18, 16].slice(0, width),
     merges: [`A1:${end}1`, `A2:${end}2`, ...facts.map((_, i) => `A${i + 4}:B${i + 4}`)],
     extra: mark ? `<conditionalFormatting sqref="A${head + 1}:D${LAST}"><cfRule type="expression" dxfId="0" priority="1"><formula>$D${head + 1}="O"</formula></cfRule></conditionalFormatting>`
       + `<dataValidations count="1"><dataValidation type="list" allowBlank="1" sqref="${marks}"><formula1>"O"</formula1></dataValidation></dataValidations>` : '',
   };
 }
 
-const used = (cells, marks) => `SUMIF(${marks},"O",${cells})`;
+// O는 다 지출한 것, 숫자는 일부만 지출한 금액이다
+const used = (cells, marks) => `(SUMIF(${marks},"O",${cells})+SUM(${marks}))`;
 
 function monthSheet(month) {
   const { spare, total } = summarize(month);
   return listSheet({
     name: monthName(month.id), title: monthName(month.id), tab: GREEN, mark: '지출함', items: month.items,
-    note: '지출한 항목은 ‘지출함’에 O를 적어요. 항목은 표 아래에 이어서 추가할 수 있어요.',
+    note: '다 지출했으면 ‘지출함’에 O를, 일부만 지출했으면 그 금액을 적어요.',
     facts: [
       { label: '현금', value: month.cash },
       { label: '카드 누적액', value: month.card },
@@ -86,7 +87,7 @@ function fundSheet(fund, name) {
   const { planned, left, balance } = summarizeFund(fund);
   return listSheet({
     name, title: fund.name, tab: 'FFB7791F', mark: '사용함', items: fund.items,
-    note: '별도 자금이에요. 쓴 항목은 ‘사용함’에 O를 적어요.',
+    note: '별도 자금이에요. 다 썼으면 ‘사용함’에 O를, 일부만 썼으면 그 금액을 적어요.',
     facts: [
       { label: '총액', value: fund.amount },
       { label: '사용 계획', value: planned, formula: (cells) => `SUM(${cells})` },
@@ -168,9 +169,9 @@ function readSheet({ name, rows }) {
     if (!Number.isSafeInteger(number) || number < 0) fail(y, `${what}을 0 이상의 숫자로 적어 주세요.`);
     return number;
   };
-  const marked = (value, y, what) => {
+  const marked = (value, y, what, allowed = 'O만') => {
     if (/^(o|ㅇ|○|✓|✔|v|true|1)$/i.test(value)) return true;
-    if (value !== '' && !/^(x|-|false|0)$/i.test(value)) fail(y, `‘${what}’에는 O만 적거나 비워 주세요.`);
+    if (value !== '' && !/^(x|-|false|0)$/i.test(value)) fail(y, `‘${what}’에는 ${allowed} 적거나 비워 주세요.`);
     return false;
   };
 
@@ -194,7 +195,15 @@ function readSheet({ name, rows }) {
       const at = (x) => (x < 0 ? '' : r[x] ?? '');
       if ([groupAt, nameAt, amountAt, markAt].every((x) => at(x) === '')) return;
       if (at(nameAt) === '') fail(y, '항목 이름이 비어 있어요.');
-      items.push({ name: String(at(nameAt)), amount: money(at(amountAt), y, '금액'), group: String(at(groupAt)), paid: marked(at(markAt), y, rows[head][markAt]) });
+      const item = { name: String(at(nameAt)), amount: money(at(amountAt), y, '금액'), group: String(at(groupAt)), paid: false, spent: 0 };
+      const mark = at(markAt);
+      const label = rows[head][markAt];
+      if (/\d/.test(mark) && !/^[01]$/.test(mark)) { // 0과 1은 예전처럼 표시로 읽는다
+        const spent = money(mark, y, `‘${label}’`);
+        if (spent > item.amount) fail(y, `‘${label}’에 적은 금액이 항목 금액보다 많아요.`);
+        setSpent(item, spent);
+      } else item.paid = marked(mark, y, label, 'O나 금액만');
+      items.push(item);
     });
   }
   return { name, title: rows[0]?.find((v) => v !== '') ?? '', head, facts, items, amount, marked };

@@ -2,6 +2,7 @@ import {
   BASE_NAME,
   monthId, followingMonth, emptyMonth, summarize, createMonth, applyTemplate, newFund, summarizeFund,
   payCard, parseAmount, parseSheet, mergeItems, validate, newId, groupItems, visibleRows, moveGroup, moveRow,
+  spentOf, leftOf, setSpent, setAmount,
 } from './logic.js';
 import { exportXlsx, importXlsx, BackupError } from './backup.js';
 import { newPair, pairLink, parsePairLink, openPair } from './pair.js';
@@ -166,10 +167,10 @@ function render() {
 
 function itemRow(item, position, canEdit) {
   const button = el('button', { className: `item${item.paid ? ' paid' : ''}` },
-    el('span', { className: 'name', textContent: item.name }),
-    el('span', { className: 'amount', textContent: won(item.amount) }));
+    el('span', { className: 'name', textContent: item.name }));
   button.dataset.id = item.id;
   if (canEdit) {
+    button.append(el('span', { className: 'amount', textContent: won(item.amount) }));
     button.append(el('span', { className: 'label', textContent: '수정' }));
     button.onclick = () => editItem(item);
     return el('li', {}, button, dragHandle(`i:${item.id}`, item.name, () => {
@@ -187,14 +188,44 @@ function itemRow(item, position, canEdit) {
   check.setAttribute('aria-hidden', 'true');
   button.prepend(check);
   button.setAttribute('role', 'checkbox');
-  button.setAttribute('aria-checked', item.paid);
+  const partly = !item.paid && spentOf(item) > 0;
+  button.classList.toggle('partly', partly);
+  button.setAttribute('aria-checked', partly ? 'mixed' : item.paid);
   button.disabled = locked;
   button.onclick = () => {
     item.paid = !item.paid;
     commit();
     document.querySelector(`[data-id="${item.id}"]`)?.focus({ preventScroll: true });
   };
-  return el('li', {}, button);
+  // 금액을 누르면 일부만 지출한 금액을 적는다. 월별 화면은 남은 금액을, 별도 자금은 계획한 금액을 보여 준다.
+  const isFund = kind() === 'fund';
+  const part = el('button', { className: `part${item.paid ? ' paid' : ''}`, disabled: locked, onclick: () => editSpent(item) },
+    el('span', { className: 'amount', textContent: won(partly && !isFund ? leftOf(item) : item.amount) }));
+  if (partly) part.append(el('span', { className: 'label', textContent: isFund ? `${won(spentOf(item))} 사용` : `${won(item.amount)} 중 ${won(spentOf(item))} 지출` }));
+  part.setAttribute('aria-label', `${item.name} ${part.textContent}, ${isFund ? '사용' : '지출'}한 금액 적기`);
+  return el('li', {}, button, part);
+}
+
+function editSpent(item) {
+  const verb = kind() === 'fund' ? '사용' : '지출';
+  const spent = moneyInput(spentOf(item) || null);
+  const left = el('p', { className: 'label' });
+  const preview = () => {
+    const rest = item.amount - (parseAmount(spent.value) ?? 0);
+    left.textContent = rest > 0 ? `남은 금액 ${won(rest)}` : rest === 0 ? `다 ${verb}했어요` : `항목 금액보다 ${won(-rest)} 많아요`;
+  };
+  spent.addEventListener('input', preview);
+  preview();
+  openForm({
+    title: item.name,
+    hint: `전체 금액은 ${won(item.amount)}이에요. 일부만 ${verb}했으면 지금까지 ${verb}한 금액을 적으세요.`,
+    fields: [[`${verb}한 금액`, spent]], extra: left,
+    onSubmit() {
+      const amount = parseAmount(spent.value) ?? 0;
+      if (amount > item.amount) return '항목 금액보다 많아요. 더 썼다면 편집에서 항목 금액을 먼저 고쳐 주세요.';
+      setSpent(item, amount);
+    },
+  });
 }
 
 // 소계는 월별 화면에서는 아직 나갈 금액, 템플릿과 별도 자금에서는 전체 금액이다.
@@ -203,7 +234,7 @@ function groupRow(group, canEdit) {
   const title = group.name || '그룹 없음';
   const open = !collapsed.has(group.name);
   const paid = group.items.filter((i) => i.paid).length;
-  const subtotal = group.items.reduce((sum, i) => sum + (where === 'month' && i.paid ? 0 : i.amount), 0);
+  const subtotal = group.items.reduce((sum, i) => sum + (where === 'month' ? leftOf(i) : i.amount), 0);
   const toggle = () => {
     if (open) collapsed.add(group.name);
     else collapsed.delete(group.name);
@@ -448,8 +479,10 @@ function editItem(item) {
       const next = { name: name.value.trim(), amount: parseAmount(amount.value), group: group.value };
       if (!next.name) return '이름을 입력해 주세요.';
       if (next.amount === null) return '금액을 입력해 주세요.';
-      if (item) Object.assign(item, next);
-      else owner.items.push({ id: newId(), ...next, paid: false });
+      if (item) {
+        Object.assign(item, { name: next.name, group: next.group });
+        setAmount(item, next.amount);
+      } else owner.items.push({ id: newId(), ...next, paid: false, spent: 0 });
     },
     onDelete: item && (() => {
       if (!confirm(`'${item.name}' 항목을 ${where}에서 삭제할까요?`)) return false;

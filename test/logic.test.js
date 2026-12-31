@@ -135,3 +135,24 @@ test('고정한 달은 저장되고, 새 달에는 이어지지 않는다', () =
   assert.equal(r.months[0].pinned, true);
   assert.ok(!L.createMonth(r.months, r.template, '2027-01').pinned);
 });
+
+test('일부만 지출하면 남은 금액만 지출 예정에 들어간다', () => {
+  const item = { id: 'a', name: '식비', amount: 300, group: '', paid: false };
+  const m = { id: '2026-12', cash: 1000, card: 0, items: [item] };
+  L.setSpent(item, 100);
+  assert.deepEqual([item.paid, L.leftOf(item), L.summarize(m).spare], [false, 200, 800]);
+  item.paid = true; // 체크하면 전부 지출, 풀면 이전 금액으로 돌아간다
+  assert.equal(L.summarize(m).spare, 1000);
+  item.paid = false;
+  assert.equal(L.leftOf(item), 200);
+  assert.equal(L.summarizeFund({ amount: 500, items: [item] }).balance, 400);
+  assert.equal(L.validate({ version: 1, months: [m] }).months[0].items[0].spent, 100);
+
+  L.applyTemplate(m, { items: [{ name: '식비', amount: 250, group: '' }] });
+  assert.deepEqual([m.items[0].spent, m.items[0].paid], [100, false]);
+  assert.equal(L.createMonth([m], { items: [{ name: '식비', amount: 250, group: '' }] }, '2027-01').items[0].spent, 0);
+  L.setAmount(m.items[0], 100); // 지출한 금액까지 줄이면 다 지출한 것
+  assert.equal(m.items[0].paid, true);
+  L.setSpent(m.items[0], 0);
+  assert.deepEqual([m.items[0].paid, m.items[0].spent], [false, 0]);
+});

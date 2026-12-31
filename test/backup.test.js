@@ -5,12 +5,12 @@ import { exportXlsx, importXlsx } from '../public/backup.js';
 import { writeXlsx } from '../public/xlsx.js';
 import { validate } from '../public/logic.js';
 
-const item = (name, amount, group = '', paid = false) => ({ name, amount, group, paid });
+const item = (name, amount, group = '', paid = false, spent = 0) => ({ name, amount, group, paid, spent });
 const sample = () => validate({
   version: 1, baseName: '생활비', template: { items: [item('예시 월세', 500000, '주거')] },
   months: [
     { id: '2026-11', cash: null, card: 0, pinned: false, items: [] },
-    { id: '2026-12', cash: 2000000, card: 350000, pinned: true, items: [item('예시 월세', 500000, '주거', true), item('=1+1 <&"\'', 7000)] },
+    { id: '2026-12', cash: 2000000, card: 350000, pinned: true, items: [item('예시 월세', 500000, '주거', true), item('=1+1 <&"\'', 7000), item('식비', 300000, '', false, 120000)] },
   ],
   funds: ['휴가/비', '휴가:비', '요약', '총액'].map((name) => ({ name, amount: null, items: [item('숙소', 300000, '', true)] })),
 });
@@ -40,6 +40,7 @@ test('잘못 적은 칸과 다른 파일은 이유를 알려 준다', async () =
   await assert.rejects(read(...head, ['월세', -5]), /4번째 줄: 금액/);
   await assert.rejects(read(...head, [null, 5]), /4번째 줄: 항목 이름/);
   await assert.rejects(read(...head, ['월세', 5, '글쎄']), /4번째 줄: ‘지출함’/);
+  await assert.rejects(read(...head, ['월세', 5000, 6000]), /4번째 줄: ‘지출함’에 적은 금액이/);
   await assert.rejects(read(['아무 표']), /월별 기록 시트를 찾지 못했어요/);
   await assert.rejects(importXlsx(new Uint8Array([0x50, 0x4b, 1, 2])), /읽지 못했어요/);
 });

@@ -13,8 +13,24 @@ export const BASE_NAME = 'base'; // 월별 화면 탭의 처음 이름
 
 export const emptyMonth = (id) => ({ id, cash: null, card: null, items: [] });
 
+// 항목에서 지출한 금액과 남은 금액. paid는 다 지출한 것이고, 일부만 지출했으면 그 금액이 spent에 있다.
+// 체크했다가 풀면 이전의 일부 금액으로 돌아가도록 paid여도 spent는 지우지 않는다.
+export const spentOf = (item) => (item.paid ? item.amount : Math.min(item.spent ?? 0, item.amount));
+export const leftOf = (item) => item.amount - spentOf(item);
+
+export function setSpent(item, spent) {
+  item.paid = spent > 0 && spent >= item.amount;
+  item.spent = item.paid ? 0 : spent;
+}
+
+// 항목의 금액을 바꾼다. 이미 지출한 금액 이하로 줄이면 다 지출한 것이 된다.
+export function setAmount(item, amount) {
+  item.amount = amount;
+  if (!item.paid && item.spent) setSpent(item, item.spent);
+}
+
 export function summarize(month) {
-  const unpaid = month.items.filter((i) => !i.paid).reduce((sum, i) => sum + i.amount, 0);
+  const unpaid = month.items.reduce((sum, i) => sum + leftOf(i), 0);
   const total = unpaid + (month.card ?? 0);
   return { unpaid, total, spare: (month.cash ?? 0) - total };
 }
@@ -34,7 +50,9 @@ export function applyTemplate(month, template) {
   const items = template.items.map(({ name, amount, group }) => {
     const at = rest.findIndex((i) => i.name === name);
     const same = at >= 0 ? rest.splice(at, 1)[0] : null;
-    return { id: newId(), name, amount, group: group || same?.group || '', paid: same?.paid ?? false };
+    const item = { id: newId(), name, amount: 0, group: group || same?.group || '', paid: same?.paid ?? false, spent: same?.spent ?? 0 };
+    setAmount(item, amount);
+    return item;
   });
   month.items = [...items, ...rest];
 }
@@ -46,7 +64,7 @@ export function summarizeFund(fund) {
   const sum = (items) => items.reduce((total, i) => total + i.amount, 0);
   const received = fund.amount ?? 0;
   const planned = sum(fund.items);
-  return { received, planned, left: received - planned, balance: received - sum(fund.items.filter((i) => i.paid)) };
+  return { received, planned, left: received - planned, balance: received - fund.items.reduce((total, i) => total + spentOf(i), 0) };
 }
 
 // ---------- 그룹 ----------
@@ -134,15 +152,15 @@ export function parseSheet(text) {
 export function mergeItems(list, items) {
   for (const { name, amount } of items) {
     const same = list.items.find((i) => i.name === name);
-    if (same) same.amount = amount;
-    else list.items.push({ id: newId(), name, amount, group: '', paid: false });
+    if (same) setAmount(same, amount);
+    else list.items.push({ id: newId(), name, amount, group: '', paid: false, spent: 0 });
   }
 }
 
 const isMoney = (v) => Number.isSafeInteger(v) && v >= 0;
 const isItems = (v) => Array.isArray(v) && v.every((i) => typeof i?.name === 'string' && isMoney(i.amount));
 const copyItems = (items) =>
-  items.map((i) => ({ id: newId(), name: i.name, amount: i.amount, group: typeof i.group === 'string' ? i.group : '', paid: i.paid === true }));
+  items.map((i) => ({ id: newId(), name: i.name, amount: i.amount, group: typeof i.group === 'string' ? i.group : '', paid: i.paid === true, spent: isMoney(i.spent) ? i.spent : 0 }));
 
 // 저장본/백업 파일 검사. 형식이 다르면 null.
 export function validate(data) {
@@ -159,7 +177,7 @@ export function validate(data) {
   // 템플릿이 생기기 전의 기록은 가장 최근 달의 고정 지출을 템플릿으로 삼는다.
   const source = data.template === undefined ? months.at(-1).items : data.template?.items;
   if (!isItems(source)) return null;
-  const template = { items: copyItems(source).map((i) => ({ ...i, paid: false })) };
+  const template = { items: copyItems(source).map((i) => ({ ...i, paid: false, spent: 0 })) };
   const funds = data.funds ?? [];
   if (!Array.isArray(funds)) return null;
   if (!funds.every((f) => typeof f?.name === 'string' && (f.amount === null || isMoney(f.amount)) && isItems(f.items))) return null;
