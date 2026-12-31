@@ -1040,7 +1040,7 @@ function openInChrome() {
   } });
   openDialog('크롬으로 여는 중이에요',
     el('p', { textContent: `크롬이 열리지 않으면 ${external ? '기본 브라우저로 열거나, ' : ''}주소를 복사해 크롬${isIOS ? '이나 사파리' : ''}에 붙여넣어 주세요.` }),
-    el('p', { textContent: href }),
+    el('p', { className: 'address', textContent: href }),
     el('div', { className: 'buttons' },
       copy,
       external
