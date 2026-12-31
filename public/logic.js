@@ -153,7 +153,7 @@ export function validate(data) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m?.id) || ids.has(m.id) || !isItems(m.items)) return null;
     if (![m.cash, m.card].every((v) => v === null || isMoney(v))) return null;
     ids.add(m.id);
-    months.push({ id: m.id, cash: m.cash, card: m.card, items: copyItems(m.items) });
+    months.push({ id: m.id, cash: m.cash, card: m.card, pinned: m.pinned === true, items: copyItems(m.items) });
   }
   months.sort((a, b) => a.id.localeCompare(b.id));
   // 템플릿이 생기기 전의 기록은 가장 최근 달의 고정 지출을 템플릿으로 삼는다.

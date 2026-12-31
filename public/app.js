@@ -208,13 +208,27 @@ function groupRow(group, canEdit) {
 }
 
 function renderMonths() {
-  $('months').replaceChildren(...state.months.map((month, i) => {
-    const button = el('button', { onclick: () => { index = i; setDrawer(false); show('month'); } },
+  const pinned = [];
+  const others = [];
+  state.months.forEach((month, i) => {
+    const open = el('button', { className: 'month', onclick: () => { index = i; setDrawer(false); show('month'); } },
       el('span', { textContent: monthName(month.id) }),
       el('span', { className: 'label', textContent: `여분 ${won(summarize(month).spare)}` }));
-    if (i === index && kind() === 'month') button.setAttribute('aria-current', 'page');
-    return el('li', {}, button);
-  }).reverse()); // 최근 달이 위로
+    if (i === index && kind() === 'month') open.setAttribute('aria-current', 'page');
+    const pin = el('button', { className: 'pin', textContent: month.pinned ? '★' : '☆' });
+    pin.dataset.pin = month.id;
+    pin.setAttribute('aria-label', `${monthName(month.id)} 고정`);
+    pin.setAttribute('aria-pressed', month.pinned === true);
+    pin.onclick = () => {
+      month.pinned = !month.pinned;
+      commit();
+      document.querySelector(`[data-pin="${month.id}"]`).focus({ preventScroll: true });
+    };
+    (month.pinned ? pinned : others).unshift(el('li', {}, open, pin)); // 최근 달이 위로
+  });
+  $('pinned-area').hidden = !pinned.length;
+  $('pinned').replaceChildren(...pinned);
+  $('months').replaceChildren(...others);
 }
 
 // ---------- 월 목록 서랍 (좁은 화면) ----------
@@ -223,7 +237,7 @@ function setDrawer(open) {
   const wasOpen = document.body.classList.contains('drawer-open');
   document.body.classList.toggle('drawer-open', open);
   $('content').inert = open;
-  if (open) ($('months').querySelector('[aria-current]') ?? $('new-month')).focus();
+  if (open) ($('sidebar').querySelector('[aria-current]') ?? $('new-month')).focus();
   else if (wasOpen) $('open-months').focus();
 }
 $('open-months').onclick = () => setDrawer(true);

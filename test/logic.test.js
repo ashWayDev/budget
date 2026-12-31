@@ -129,3 +129,9 @@ test('탭 이름은 base로 시작하고, 바꾼 이름은 보존된다', () => 
   assert.equal(L.validate({ version: 1, months: [month()] }).baseName, 'base');
   assert.equal(L.validate({ version: 1, months: [month()], baseName: '월급' }).baseName, '월급');
 });
+
+test('고정한 달은 저장되고, 새 달에는 이어지지 않는다', () => {
+  const r = L.validate({ version: 1, months: [{ ...month(), pinned: true }] });
+  assert.equal(r.months[0].pinned, true);
+  assert.ok(!L.createMonth(r.months, r.template, '2027-01').pinned);
+});
