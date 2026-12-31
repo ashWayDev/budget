@@ -130,6 +130,7 @@ function render() {
     fund: '어디에 쓸지 계획을 추가하세요. 쓴 다음에는 체크하면 돼요.',
   }[where];
   const rows = visibleRows(items, collapsed);
+  $('items').classList.toggle('grouped', Boolean(rows[0]?.group));
   $('items').replaceChildren(...rows.map((row, i) => (row.group ? groupRow(row.group, canEdit) : itemRow(row.item, i, canEdit))));
 }
 
@@ -207,6 +208,8 @@ function groupRow(group, canEdit) {
   }));
 }
 
+const PIN = '<svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4z"/><path d="M12 15v6"/></svg>';
+
 function renderMonths() {
   const pinned = [];
   const others = [];
@@ -215,7 +218,7 @@ function renderMonths() {
       el('span', { textContent: monthName(month.id) }),
       el('span', { className: 'label', textContent: `여분 ${won(summarize(month).spare)}` }));
     if (i === index && kind() === 'month') open.setAttribute('aria-current', 'page');
-    const pin = el('button', { className: 'pin', textContent: month.pinned ? '★' : '☆' });
+    const pin = el('button', { className: 'pin', innerHTML: PIN });
     pin.dataset.pin = month.id;
     pin.setAttribute('aria-label', `${monthName(month.id)} 고정`);
     pin.setAttribute('aria-pressed', month.pinned === true);
@@ -252,7 +255,8 @@ function renderTabs() {
     if (view === id) button.setAttribute('aria-current', 'page');
     return button;
   };
-  const add = el('button', { textContent: '+ 별도 자금', onclick: addFund });
+  const add = el('button', { textContent: '+', onclick: addFund });
+  add.setAttribute('aria-label', '별도 자금 추가');
   const { scrollLeft } = $('tabs');
   $('tabs').replaceChildren(tab(state.baseName, 'month'), ...state.funds.map((f) => tab(f.name, f.id)), add);
   $('tabs').scrollLeft = scrollLeft;
@@ -490,6 +494,24 @@ $('paste').onclick = () => {
 };
 
 // ---------- 메뉴 ----------
+function themePicker() {
+  const saved = localStorage.getItem('budget-theme') || '';
+  const buttons = [['', '시스템'], ['light', '라이트'], ['dark', '다크']].map(([mode, textContent]) => {
+    const button = el('button', { textContent });
+    button.setAttribute('aria-pressed', mode === saved);
+    button.onclick = () => {
+      localStorage.setItem('budget-theme', mode);
+      window.applyTheme(mode);
+      for (const b of buttons) b.setAttribute('aria-pressed', b === button);
+    };
+    return button;
+  });
+  const group = el('div', { className: 'segments' }, ...buttons);
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', '화면 모드');
+  return group;
+}
+
 $('menu').onclick = () => {
   const entry = (textContent, onclick, className = '') => el('button', { textContent, onclick, className });
   const backup = [
@@ -501,7 +523,7 @@ $('menu').onclick = () => {
     ? [entry('이름 바꾸기', renameTab), entry(`${fund().name} 삭제`, deleteFund, 'danger')]
     : [entry('고정 지출 템플릿', () => show('template')), entry(`'${state.baseName}' 이름 바꾸기`, renameTab),
       ...(state.months.length > 1 ? [entry(`${monthName(current().id)} 삭제`, deleteMonth, 'danger')] : [])];
-  openDialog('메뉴', el('div', { className: 'menu' }, ...entries, ...backup));
+  openDialog('메뉴', el('div', { className: 'menu' }, themePicker(), ...entries, ...backup));
 };
 
 function newMonth() {
