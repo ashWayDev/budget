@@ -1,6 +1,6 @@
 // 오프라인용 사본. 인터넷이 되면 최신 파일을, 안 되면 사본을 쓴다.
 const CACHE = 'budget-v4';
-const FILES = ['./', 'style.css', 'app.js', 'logic.js', 'pair.js', 'backup.js', 'xlsx.js', 'vendor/qr/index.js', 'vendor/qr/decode.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const FILES = ['./', 'style.css', 'app.js', 'logic.js', 'browser.js', 'pair.js', 'backup.js', 'xlsx.js', 'vendor/qr/index.js', 'vendor/qr/decode.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

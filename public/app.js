@@ -5,6 +5,7 @@ import {
   spentOf, leftOf, setSpent, setAmount,
 } from './logic.js';
 import { exportXlsx, importXlsx, BackupError } from './backup.js';
+import { isIOSDevice, needsChrome, chromeLink, kakaoExternalLink } from './browser.js';
 import { newPair, pairLink, parsePairLink, openPair } from './pair.js';
 
 const KEY = 'budget';
@@ -1011,8 +1012,8 @@ if (sessionStorage.getItem(RESUME)) {
 
 // ---------- 설치 ----------
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
-  || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const isIOS = isIOSDevice(navigator.userAgent, navigator.maxTouchPoints);
+const toChrome = !standalone && needsChrome(navigator.userAgent, navigator.maxTouchPoints);
 
 const SHARE = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 10H5v11h14V10h-2"/></svg>';
 const PLUS = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/></svg>';
@@ -1027,13 +1028,40 @@ function showInstallSteps() {
       el('button', { className: 'primary', textContent: '확인', onclick: () => dialog.close() })));
 }
 
-if (!standalone && isIOS) {
+// 크롬이 없거나 앱이 막으면 아무 일도 일어나지 않으므로, 다른 방법도 함께 보여 준다.
+function openInChrome() {
+  const href = `${location.origin}/`;
+  const external = kakaoExternalLink(href, navigator.userAgent);
+  const copy = el('button', { textContent: '주소 복사', onclick: async () => {
+    try {
+      await navigator.clipboard.writeText(href);
+      copy.textContent = '복사했어요';
+    } catch { copy.textContent = '복사하지 못했어요'; }
+  } });
+  openDialog('크롬으로 여는 중이에요',
+    el('p', { textContent: `크롬이 열리지 않으면 ${external ? '기본 브라우저로 열거나, ' : ''}주소를 복사해 크롬${isIOS ? '이나 사파리' : ''}에 붙여넣어 주세요.` }),
+    el('p', { textContent: href }),
+    el('div', { className: 'buttons' },
+      copy,
+      external
+        ? el('button', { className: 'primary', textContent: '기본 브라우저', onclick: () => { location.href = external; } })
+        : el('button', { className: 'primary', textContent: '확인', onclick: () => dialog.close() })));
+  location.href = chromeLink(href, isIOS);
+}
+
+if (toChrome) {
+  $('install').hidden = false;
+  $('install').querySelector('p').textContent = '크롬에서 열면 홈 화면에 추가할 수 있어요. 여기에 입력한 내용은 크롬으로 옮겨지지 않아요.';
+  $('install-btn').textContent = '크롬으로 열기';
+  $('install-btn').onclick = openInChrome;
+} else if (!standalone && isIOS) {
   $('install').hidden = false;
   $('install-btn').textContent = '설치 방법 보기';
   $('install-btn').onclick = showInstallSteps;
 }
 addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
+  if (toChrome) return;
   $('install').hidden = false;
   $('install').querySelector('p').textContent = '홈 화면에 설치하면 앱처럼 쓸 수 있어요.';
   $('install-btn').textContent = '설치하기';

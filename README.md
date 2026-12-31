@@ -58,7 +58,7 @@ sequenceDiagram
 
 ### 홈 화면에 설치
 
-[budget.ashway.space](https://budget.ashway.space)를 열고 화면의 안내를 따른다. 안드로이드는 설치 버튼으로, 아이폰은 공유 메뉴의 "홈 화면에 추가"로 설치한다.
+[budget.ashway.space](https://budget.ashway.space)를 열고 화면의 안내를 따른다. 안드로이드는 설치 버튼으로, 아이폰은 공유 메뉴의 "홈 화면에 추가"로 설치한다. 카카오톡 같은 앱 안이나 다른 브라우저에서 열었으면 **크롬으로 열기**를 눌러 크롬에서 설치한다.
 
 ### 컴퓨터에서 보고 고치기
 
