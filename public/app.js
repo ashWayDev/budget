@@ -38,7 +38,8 @@ const COLLAPSED = `${KEY}-collapsed`;
 let collapsed = new Set();
 try { collapsed = new Set(JSON.parse(localStorage.getItem(COLLAPSED)) ?? []); } catch { /* 모두 펼친 상태로 시작 */ }
 
-let remote = false; // 컴퓨터에서 휴대폰의 기록을 보는 중인지
+let remote = false; // 컴퓨터에서 휴대폰의 기록을 쓰는 중인지
+let locked = false; // 휴대폰에 저장할 수 없는 동안 수정을 막는다(remote일 때만)
 let view = 'month'; // 'month', 'template', 또는 별도 자금의 id
 const current = () => state.months[index];
 const fund = () => state.funds.find((f) => f.id === view);
@@ -53,6 +54,18 @@ function show(next) {
   scrollTo(0, 0);
 }
 
+// 연결된 기기에서 받은 기록으로 바꾸되, 보고 있던 달과 탭은 유지한다. id는 기기마다 새로 붙으므로 순서로 찾는다.
+function mergeState(next) {
+  const month = current().id;
+  const tab = state.funds.findIndex((f) => f.id === view);
+  state = next;
+  index = state.months.findIndex((m) => m.id === month);
+  if (index < 0) index = state.months.length - 1;
+  if (view !== 'month' && view !== 'template') view = state.funds[tab]?.id ?? 'month';
+  if (dialog.open) dialog.close(); // 열린 창은 바뀌기 전의 항목을 가리킨다
+  render();
+}
+
 // 저장소나 백업에서 통째로 바뀐 내용을 화면에 맞춘다.
 function replaceState(next) {
   state = next;
@@ -60,14 +73,24 @@ function replaceState(next) {
   show('month');
 }
 
-function commit() {
-  if (remote) return render(); // 휴대폰의 기록을 보는 중에는 이 기기에 아무것도 저장하지 않는다
+function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
+    return true;
   } catch {
     alert('휴대폰에 저장하지 못했어요. 저장 공간을 확인해 주세요.');
+    return false;
   }
+}
+
+function commit() {
+  if (remote) {
+    sendEdit(); // 저장은 휴대폰이 한다. 이 기기에는 남기지 않는다
+    return render();
+  }
+  save();
   render();
+  phoneRev += 1;
   sendState();
 }
 
@@ -95,9 +118,9 @@ function render() {
   const month = current();
   const { items } = list();
   const where = kind();
-  const canEdit = !remote && (where === 'template' || editing);
-  document.body.classList.toggle('remote', remote);
-  for (const id of ['cash', 'card', 'received']) $(id).readOnly = remote;
+  const canEdit = !locked && (where === 'template' || editing);
+  document.body.classList.toggle('locked', locked);
+  for (const id of ['cash', 'card', 'received']) $(id).readOnly = locked;
   for (const node of document.querySelectorAll('[data-in]'))
     node.classList.toggle('off', !node.dataset.in.split(' ').includes(where));
 
@@ -164,7 +187,7 @@ function itemRow(item, position, canEdit) {
   button.prepend(check);
   button.setAttribute('role', 'checkbox');
   button.setAttribute('aria-checked', item.paid);
-  button.disabled = remote;
+  button.disabled = locked;
   button.onclick = () => {
     item.paid = !item.paid;
     commit();
@@ -531,7 +554,7 @@ function themePicker() {
 
 $('menu').onclick = () => {
   const entry = (textContent, onclick, className = '') => el('button', { textContent, onclick, className });
-  const backup = [
+  const backup = remote ? [entry('닫기', () => dialog.close())] : [
     isPhone ? entry('컴퓨터에서 보기', scanPair) : entry('휴대폰 기록 보기', showPair),
     entry('백업 파일 내보내기', exportBackup),
     entry('백업 파일 불러오기', () => { dialog.close(); $('file').click(); }),
@@ -654,8 +677,8 @@ $('file').onchange = async (e) => {
 const isPhone = matchMedia('(pointer: coarse)').matches;
 const socketBase = location.origin.replace(/^http/, 'ws');
 const LINK_TEXT = {
-  phone: { connecting: '컴퓨터에 연결하는 중이에요', waiting: '컴퓨터를 기다리는 중이에요', linked: '컴퓨터에서 보고 있어요. 이 화면을 켜 두세요' },
-  viewer: { connecting: '다시 연결하는 중이에요', waiting: '휴대폰 연결이 끊겼어요. 앱을 열어도 이어지지 않으면 연결을 끊고 QR을 다시 찍어 주세요', linked: '휴대폰의 기록을 보고 있어요' },
+  phone: { connecting: '컴퓨터에 연결하는 중이에요', waiting: '컴퓨터를 기다리는 중이에요', linked: '컴퓨터와 연결됐어요. 이 화면을 켜 두세요' },
+  viewer: { connecting: '다시 연결하는 중이에요', waiting: '휴대폰 연결이 끊겼어요. 앱을 열어도 이어지지 않으면 연결을 끊고 QR을 다시 찍어 주세요', linked: '휴대폰과 연결됐어요. 고치면 휴대폰에 저장돼요', stalled: '휴대폰에 아직 저장되지 않았어요. 휴대폰에서 앱을 켜 주세요' },
 };
 let pair = null; // 지금 열린 연결
 let pairRole = null;
@@ -682,6 +705,10 @@ function endPair(message) {
   wakeLock?.release();
   wakeLock = null;
   setLinkBar(null);
+  clearTimeout(stallTimer);
+  stallTimer = null;
+  pending = null;
+  locked = false;
   if (remote) {
     remote = false;
     replaceState(load());
@@ -690,6 +717,7 @@ function endPair(message) {
 }
 
 $('link-end').onclick = () => {
+  if (pending && !confirm('휴대폰에 저장되지 않은 수정이 있어요. 그래도 연결을 끊을까요?')) return;
   pair?.send({ type: 'end' });
   endPair();
 };
@@ -714,11 +742,11 @@ async function showPair() {
   dialogCleanup = () => { if (!remote) endPair(); };
   pairRole = 'viewer';
   pair = openPair(code, 'viewer', socketBase, {
-    onStatus: (status) => { if (remote) setLinkBar(status); },
+    onStatus(status) { viewerStatus = status; if (remote) updateLock(); },
     onMessage(message) {
       if (message.type === 'end') return endPair('휴대폰에서 연결을 끊었어요.');
-      const data = message.type === 'state' && validate(message.state);
-      if (data) showRemote(data);
+      if (message.type === 'saved') return onSaved(message.seq);
+      if (message.type === 'state') whenIdle(() => onPhoneState(message));
     },
     onEnd() {
       const wasRemote = remote;
@@ -729,27 +757,98 @@ async function showPair() {
   });
 }
 
-// 받은 기록으로 바꾸되, 보고 있던 달과 탭은 유지한다
-function showRemote(data) {
-  if (!remote) {
-    remote = true;
-    replaceState(data);
-    setLinkBar('linked');
-    return;
-  }
-  const monthId = current().id;
-  const tab = state.funds.findIndex((f) => f.id === view);
-  state = data;
-  index = state.months.findIndex((m) => m.id === monthId);
-  if (index < 0) index = state.months.length - 1;
-  if (view !== 'month') view = state.funds[tab]?.id ?? 'month';
+// ----- 두 기기의 기록 맞추기 -----
+// 기준은 언제나 휴대폰이다. 휴대폰은 스스로 고칠 때마다 phoneRev를 올려 기록과 함께 보내고,
+// 컴퓨터는 고친 기록 전체를 자기가 아는 rev와 함께 보낸다. rev가 다르면 휴대폰이 그 사이 고친 것이므로 받지 않는다.
+let phoneRev = 0; // 휴대폰: 스스로 고친 횟수
+let savedSeq = 0; // 휴대폰: 마지막으로 저장한 컴퓨터의 수정 번호
+let baseRev = 0; // 컴퓨터: 지금 보고 있는 기록의 rev
+let editSeq = 0; // 컴퓨터: 수정 번호
+let pending = null; // 컴퓨터: 아직 휴대폰에 저장됐다는 답을 받지 못한 수정
+let stallTimer = null;
+let viewerStatus = 'connecting';
+
+// 항목을 끌어 옮기는 중에는 끝날 때까지 기다린다
+function whenIdle(work) {
+  const session = pair;
+  if (dragging) setTimeout(() => { if (pair === session) whenIdle(work); }, 100);
+  else work();
+}
+
+function sendState() {
+  if (pairRole === 'phone') pair?.send({ type: 'state', state, rev: phoneRev, saved: savedSeq });
+}
+
+function onEdit({ state: next, base, seq }) {
+  const data = base === phoneRev && validate(next);
+  if (!data) return sendState();
+  mergeState(data);
+  if (!save()) return; // 답하지 않으면 컴퓨터가 저장되지 않았다고 알린다
+  savedSeq = seq;
+  pair?.send({ type: 'saved', seq });
+}
+
+function updateLock(stalled = false) {
+  locked = stalled || viewerStatus !== 'linked';
+  setLinkBar(viewerStatus === 'linked' && stalled ? 'stalled' : viewerStatus);
   render();
 }
+
+function waitForSave() {
+  clearTimeout(stallTimer);
+  stallTimer = setTimeout(() => updateLock(true), 5000);
+}
+
+function sendEdit() {
+  editSeq += 1;
+  pending = { type: 'edit', state: structuredClone(state), base: baseRev, seq: editSeq };
+  pair?.send(pending);
+  if (!stallTimer) waitForSave();
+}
+
+function clearPending() {
+  pending = null;
+  clearTimeout(stallTimer);
+  stallTimer = null;
+}
+
+function onSaved(seq) {
+  if (!pending) return;
+  if (seq >= pending.seq) clearPending();
+  else waitForSave();
+  if (locked) updateLock();
+}
+
+function onPhoneState({ state: next, rev, saved }) {
+  const data = validate(next);
+  if (!data) return;
+  if (!remote) {
+    remote = true;
+    baseRev = rev;
+    clearPending();
+    replaceState(data);
+    return updateLock();
+  }
+  if (pending && saved < pending.seq && rev === baseRev) {
+    // 끊긴 사이 전해지지 않은 수정이다. 휴대폰은 그대로이니 다시 보낸다.
+    pair.send(pending);
+    waitForSave();
+    return;
+  }
+  const lost = pending && saved < pending.seq;
+  clearPending();
+  baseRev = rev;
+  mergeState(data);
+  updateLock();
+  if (lost) alert('휴대폰에서 먼저 고친 내용이 있어서, 방금 컴퓨터에서 고친 것은 저장되지 않았어요. 다시 고쳐 주세요.');
+}
+
+addEventListener('beforeunload', (e) => { if (pending) e.preventDefault(); });
 
 // 휴대폰: 카메라로 QR을 찍는다
 async function scanPair() {
   const video = el('video', { muted: true, playsInline: true, className: 'camera' });
-  const note = el('p', { className: 'label', textContent: '컴퓨터에서 같은 주소를 열고 ⋯ 메뉴의 ‘휴대폰 기록 보기’를 누르면 QR이 나와요.' });
+  const note = el('p', { className: 'label', textContent: '컴퓨터에서 같은 주소를 열고 ⋯ 메뉴의 ‘휴대폰 기록 보기’를 누르면 QR이 나와요. 연결하면 컴퓨터에서 보고 고칠 수 있어요.' });
   note.setAttribute('role', 'status');
   openDialog('컴퓨터에서 보기', note, video,
     el('div', { className: 'buttons' }, el('button', { textContent: '취소', onclick: () => dialog.close() })));
@@ -796,18 +895,19 @@ async function scanPair() {
 function sharePhone(code) {
   endPair();
   pairRole = 'phone';
+  phoneRev = 0;
+  savedSeq = 0;
   setLinkBar('connecting');
   pair = openPair(code, 'phone', socketBase, {
     onStatus: setLinkBar,
     onJoin: sendState,
-    onMessage(message) { if (message.type === 'end') endPair('컴퓨터에서 연결을 끊었어요.'); },
+    onMessage(message) {
+      if (message.type === 'end') return endPair('컴퓨터에서 연결을 끊었어요.');
+      if (message.type === 'edit') whenIdle(() => onEdit(message));
+    },
     onEnd: (reason) => endPair(reason === 'taken' ? '이미 다른 휴대폰이 연결한 QR이에요.' : 'QR 시간이 끝났어요. 컴퓨터에서 다시 열어 주세요.'),
   });
   keepAwake();
-}
-
-function sendState() {
-  if (pairRole === 'phone') pair?.send({ type: 'state', state });
 }
 
 // 기본 카메라로 QR을 찍으면 브라우저 탭이 열린다. 기록은 홈 화면 앱에 있으므로 앱에서 찍도록 안내한다.

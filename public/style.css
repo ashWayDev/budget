@@ -147,8 +147,8 @@ dialog select { height: 49px; }
 }
 
 /* 컴퓨터에서 휴대폰 기록 보기 */
-.remote .local-only { display: none !important; }
-.remote .item:disabled { opacity: 1; }
+.locked .local-only { display: none !important; }
+.locked .item:disabled { opacity: 1; }
 #link-bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px; padding: calc(env(safe-area-inset-top) + 8px) 16px 8px; background: var(--accent); color: var(--on-accent); font-size: 14px; }
 #link-text { flex: 1; }
 #link-end { flex: none; min-height: 44px; font-weight: 600; text-decoration: underline; }
