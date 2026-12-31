@@ -644,7 +644,7 @@ function showInstallSteps() {
     el('ol', { className: 'steps' },
       el('li', { innerHTML: `브라우저의 공유 버튼을 누르세요.${SHARE}` }),
       el('li', { innerHTML: `목록에서 ‘홈 화면에 추가’를 누르세요.${PLUS}` }),
-      el('li', { textContent: '이제부터 홈 화면의 ‘여분’ 아이콘으로 여세요.' })),
+      el('li', { textContent: '이제부터 홈 화면의 ‘예산관리’ 아이콘으로 여세요.' })),
     el('div', { className: 'buttons' },
       el('button', { className: 'primary', textContent: '확인', onclick: () => dialog.close() })));
 }

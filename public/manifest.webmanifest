@@ -1,6 +1,6 @@
 {
-  "name": "여분",
-  "short_name": "여분",
+  "name": "예산관리",
+  "short_name": "예산관리",
   "lang": "ko",
   "start_url": "./",
   "display": "standalone",
