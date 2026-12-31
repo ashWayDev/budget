@@ -4,6 +4,16 @@
   "type": "module",
   "scripts": {
     "dev": "python3 -m http.server 8123 --bind 127.0.0.1 -d public",
-    "test": "node --test"
+    "test": "node --test",
+    "check:deploy": "wrangler deploy --dry-run --env=\"\" && wrangler deploy --dry-run --env production",
+    "check": "npm test && npm run check:deploy",
+    "deploy": "wrangler deploy --env=\"\"",
+    "deploy:prod": "wrangler deploy --env production"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
   }
 }
