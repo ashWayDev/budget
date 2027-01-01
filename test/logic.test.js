@@ -125,15 +125,33 @@ test('그룹은 템플릿과 백업에서 이어진다', () => {
   assert.deepEqual([r.months[0].items[0].group, r.months[0].items[1].group, r.template.items[0].group], ['주거', '', '주거']);
 });
 
-test('탭 이름은 base로 시작하고, 바꾼 이름은 보존된다', () => {
-  assert.equal(L.validate({ version: 1, months: [month()] }).baseName, 'base');
-  assert.equal(L.validate({ version: 1, months: [month()], baseName: '월급' }).baseName, '월급');
+test('고정한 달과 별도 자금만 순서대로 알약이 되고, 새 달에는 이어지지 않는다', () => {
+  const state = L.validate({ version: 1, months: [month(), { ...month(), id: '2026-11' }, { ...month(), id: '2027-01' }], funds: [] });
+  const [nov, dec, jan] = state.months;
+  const fund = L.newFund('휴가비');
+  state.funds.push(fund);
+  const order = () => L.pinnedList(state).map((x) => x.id.length === 7 ? x.id : x.name);
+  L.setPin(state, fund, true);
+  L.setPin(state, nov, true);
+  L.setPin(state, jan, true);
+  L.setPin(state, dec, true);
+  assert.deepEqual(order(), ['2027-01', '2026-12', '2026-11', '휴가비']); // 달이 앞, 최근 달 먼저
+  L.movePin(state, 3, 0);
+  L.setPin(state, dec, false);
+  assert.deepEqual(order(), ['휴가비', '2027-01', '2026-11']);
+  assert.deepEqual(L.pinnedList(state).map((x) => x.pin), [1, 2, 3]);
+
+  const saved = L.validate(JSON.parse(JSON.stringify(state)));
+  assert.deepEqual(L.pinnedList(saved).map((x) => x.name ?? x.id), ['휴가비', '2027-01', '2026-11']);
+  assert.equal(L.createMonth(saved.months, saved.template, '2027-02').pin, 0);
 });
 
-test('고정한 달은 저장되고, 새 달에는 이어지지 않는다', () => {
-  const r = L.validate({ version: 1, months: [{ ...month(), pinned: true }] });
-  assert.equal(r.months[0].pinned, true);
-  assert.ok(!L.createMonth(r.months, r.template, '2027-01').pinned);
+test('순서가 생기기 전의 기록은 최근 달과 고정한 달, 별도 자금 모두의 차례로 고정한다', () => {
+  const r = L.validate({ version: 1, baseName: '월급', months: [{ ...month(), pinned: true }, { ...month(), id: '2027-01', pinned: true }, { ...month(), id: '2027-02' }, { ...month(), id: '2026-11' }],
+    funds: [{ name: '휴가비', amount: null, items: [] }, { name: '경조사', amount: null, items: [] }] });
+  assert.deepEqual(L.pinnedList(r).map((x) => x.name ?? x.id), ['2027-02', '2027-01', '2026-12', '휴가비', '경조사']);
+  assert.equal(r.months[0].pin, 0); // 고정하지 않은 이전 달
+  assert.ok(!('baseName' in r) && !('pinned' in r.months[0]));
 });
 
 test('일부만 지출하면 남은 금액만 지출 예정에 들어간다', () => {

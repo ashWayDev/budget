@@ -1,10 +1,12 @@
 // 백업 엑셀의 모양. 시트 하나가 한 달, 템플릿, 별도 자금 하나씩이고 맨 앞에 요약이 있다.
 // 불러올 때는 칸 위치가 아니라 '현금', '항목' 같은 이름으로 찾으므로 줄을 늘리거나 옮겨도 된다.
-import { BASE_NAME, summarize, summarizeFund, groupItems, spentOf, setSpent } from './logic.js';
+import { summarize, summarizeFund, groupItems, spentOf, setSpent } from './logic.js';
 import { writeXlsx, readXlsx } from './xlsx.js';
 
 const SUMMARY = '예산관리 백업';
 const TEMPLATE = '고정 지출 템플릿';
+const PIN = '고정 순서'; // 위에 알약으로 보이는 순서. 비우면 고정하지 않은 것
+const EXPORTED = '내보낸 날';
 const monthName = (id) => `${id.slice(0, 4)}년 ${Number(id.slice(5))}월`;
 
 // ---------- 꾸미기 ----------
@@ -78,7 +80,7 @@ function monthSheet(month) {
       { label: '카드 누적액', value: month.card },
       { label: '남은 고정 지출', value: total - (month.card ?? 0), formula: (cells, marks) => `SUM(${cells})-${used(cells, marks)}` },
       { label: '여분', value: spare, formula: () => 'C4-C5-C6', strong: true },
-      { label: '목록 위에 고정', value: month.pinned ? 'O' : null, style: 'mark' },
+      { label: PIN, value: month.pin || null, style: 'value' },
     ],
   });
 }
@@ -93,6 +95,7 @@ function fundSheet(fund, name) {
       { label: '사용 계획', value: planned, formula: (cells) => `SUM(${cells})` },
       { label: '남은 금액', value: left, formula: () => 'C4-C5', strong: true },
       { label: '잔액', value: balance, formula: (cells, marks) => `C4-${used(cells, marks)}` },
+      { label: PIN, value: fund.pin || null, style: 'value' },
     ],
   });
 }
@@ -103,8 +106,7 @@ function summarySheet(state, months, funds, date) {
     { ...row([SUMMARY, 'title'], ...Array(4).fill([null, 'title'])), height: 36 },
     row(['각 시트의 내용을 고쳐서 앱에 다시 불러올 수 있어요. 아래 표는 저절로 계산돼요.', 'note'], ...Array(4).fill([null, 'note'])),
     blank,
-    row(['기본 탭 이름', 'label'], [state.baseName, 'value']),
-    row(['내보낸 날', 'label'], [date, 'value']),
+    row([EXPORTED, 'label'], [date, 'value']),
     blank,
     row(['달', 'head'], ['현금', 'headRight'], ['카드 누적액', 'headRight'], ['남은 고정 지출', 'headRight'], ['여분', 'headRight']),
   ];
@@ -162,11 +164,17 @@ function readMonthId(value) {
   return match && match[2] >= 1 && match[2] <= 12 ? `${match[1]}-${match[2].padStart(2, '0')}` : null;
 }
 
+// 받침에 따라 '을'이나 '를'
+function object(word) {
+  const code = word.replace(/[‘’']/g, '').at(-1).charCodeAt(0) - 0xAC00;
+  return code >= 0 && code < 11172 && code % 28 === 0 ? '를' : '을';
+}
+
 function readSheet({ name, rows }) {
   const fail = (y, message) => { throw new BackupError(`‘${name}’ 시트 ${y + 1}번째 줄: ${message}`); };
   const money = (value, y, what) => {
     const number = typeof value === 'number' ? value : /^₩?\s*\d[\d,]*\s*원?$/.test(value) ? Number(value.replace(/\D/g, '')) : NaN;
-    if (!Number.isSafeInteger(number) || number < 0) fail(y, `${what}을 0 이상의 숫자로 적어 주세요.`);
+    if (!Number.isSafeInteger(number) || number < 0) fail(y, `${what}${object(what)} 0 이상의 숫자로 적어 주세요.`);
     return number;
   };
   const marked = (value, y, what, allowed = 'O만') => {
@@ -213,21 +221,24 @@ function readSheet({ name, rows }) {
 export async function importXlsx(bytes) {
   let sheets;
   try { sheets = await readXlsx(bytes); } catch { throw new BackupError('엑셀(.xlsx) 파일로 읽지 못했어요.'); }
-  const state = { version: 1, baseName: BASE_NAME, template: null, months: [], funds: [] };
+  const state = { version: 1, template: null, months: [], funds: [] };
   const skipped = [];
   for (const sheet of sheets.map(readSheet)) {
     const month = readMonthId(sheet.title) ?? readMonthId(sheet.name);
-    if (sheet.facts.has('기본 탭 이름')) {
-      state.baseName = String(sheet.facts.get('기본 탭 이름').value) || BASE_NAME;
+    if (sheet.title === SUMMARY || sheet.facts.has(EXPORTED)) {
+      // 요약은 다른 시트에서 계산한 것이라 읽지 않는다
     } else if (sheet.facts.has('총액') && sheet.head >= 0) {
-      state.funds.push({ name: String(sheet.title), amount: sheet.amount('총액'), items: sheet.items });
+      // 고정 순서 칸이 없는 예전 백업은 별도 자금을 모두 고정한다(pin이 없으면 validate가 처리)
+      const pin = sheet.facts.has(PIN) ? { pin: sheet.amount(PIN) ?? 0 } : {};
+      state.funds.push({ name: String(sheet.title), amount: sheet.amount('총액'), ...pin, items: sheet.items });
     } else if (sheet.title === TEMPLATE && sheet.head >= 0) {
       if (state.template) throw new BackupError(`‘${TEMPLATE}’ 시트가 두 개 있어요. 하나만 남겨 주세요.`);
       state.template = { items: sheet.items };
     } else if (month && sheet.facts.has('현금') && sheet.head >= 0) {
       if (state.months.some((m) => m.id === month)) throw new BackupError(`${monthName(month)} 시트가 두 개 있어요. 맨 위 제목을 확인해 주세요.`);
-      const pin = sheet.facts.get('목록 위에 고정');
-      state.months.push({ id: month, cash: sheet.amount('현금'), card: sheet.amount('카드 누적액'), pinned: pin ? sheet.marked(pin.value, pin.y, '목록 위에 고정') : false, items: sheet.items });
+      const old = sheet.facts.get('목록 위에 고정'); // 순서가 생기기 전의 백업
+      const pin = sheet.facts.has(PIN) ? { pin: sheet.amount(PIN) ?? 0 } : { pinned: old ? sheet.marked(old.value, old.y, '목록 위에 고정') : false };
+      state.months.push({ id: month, cash: sheet.amount('현금'), card: sheet.amount('카드 누적액'), ...pin, items: sheet.items });
     } else skipped.push(sheet.name);
   }
   if (!state.months.length) throw new BackupError('이 앱의 백업 파일이 아니에요. 월별 기록 시트를 찾지 못했어요.');

@@ -7,12 +7,12 @@ import { validate } from '../public/logic.js';
 
 const item = (name, amount, group = '', paid = false, spent = 0) => ({ name, amount, group, paid, spent });
 const sample = () => validate({
-  version: 1, baseName: '생활비', template: { items: [item('예시 월세', 500000, '주거')] },
+  version: 1, template: { items: [item('예시 월세', 500000, '주거')] },
   months: [
-    { id: '2026-11', cash: null, card: 0, pinned: false, items: [] },
-    { id: '2026-12', cash: 2000000, card: 350000, pinned: true, items: [item('예시 월세', 500000, '주거', true), item('=1+1 <&"\'', 7000), item('식비', 300000, '', false, 120000)] },
+    { id: '2026-11', cash: null, card: 0, pin: 0, items: [] },
+    { id: '2026-12', cash: 2000000, card: 350000, pin: 3, items: [item('예시 월세', 500000, '주거', true), item('=1+1 <&"\'', 7000), item('식비', 300000, '', false, 120000)] },
   ],
-  funds: ['휴가/비', '휴가:비', '요약', '총액'].map((name) => ({ name, amount: null, items: [item('숙소', 300000, '', true)] })),
+  funds: ['휴가/비', '휴가:비', '요약', '총액'].map((name, i) => ({ name, amount: null, pin: [1, 0, 2, 0][i], items: [item('숙소', 300000, '', true)] })),
 });
 const plain = (state) => JSON.parse(JSON.stringify(state, (key, value) => (key === 'id' && !/^\d{4}-/.test(value) ? undefined : value)));
 
@@ -30,6 +30,9 @@ test('다른 프로그램에서 고쳐 저장한 엑셀을 불러온다', async 
   assert.equal(months[1].cash, 2500000);
   assert.deepEqual(plain(months[1].items.at(-1)), item('새 항목', 45000, '', true));
   assert.deepEqual(skipped, ['메모']);
+  // 고정 순서가 없던 때의 백업: 별도 자금은 모두 고정된다
+  const funds = validate(state).funds;
+  assert.ok(funds.length && funds.every((f) => f.pin > 0));
 });
 
 test('잘못 적은 칸과 다른 파일은 이유를 알려 준다', async () => {

@@ -25,7 +25,7 @@ try { applyTheme(localStorage.getItem('budget-theme') || ''); } catch { /* 시�
 </script>
 </head>
 <body>
-<aside id="sidebar" aria-label="월별 기록">
+<aside id="sidebar" aria-label="월별 기록과 별도 자금">
   <section id="pinned-area">
     <h2>고정</h2>
     <ul id="pinned" class="month-list"></ul>
@@ -33,6 +33,10 @@ try { applyTheme(localStorage.getItem('budget-theme') || ''); } catch { /* 시�
   <h2>월별 기록</h2>
   <ul id="months" class="month-list"></ul>
   <button id="new-month" class="text local-only">+ 새 달 만들기</button>
+  <h2 class="next">별도 자금</h2>
+  <p id="funds-empty" class="label">휴가비나 복지포인트처럼 따로 쓰는 돈을 관리해요.</p>
+  <ul id="funds" class="month-list"></ul>
+  <button id="new-fund" class="text local-only">+ 별도 자금 추가</button>
 </aside>
 <div id="backdrop"></div>
 <div id="content">
@@ -42,11 +46,11 @@ try { applyTheme(localStorage.getItem('budget-theme') || ''); } catch { /* 시�
 </div>
 <header>
   <button id="back" class="icon" data-in="template" aria-label="돌아가기">‹</button>
-  <button id="open-months" class="icon" data-in="month fund" aria-label="월별 기록 열기">☰</button>
+  <button id="open-months" class="icon" data-in="month fund" aria-label="월별 기록과 별도 자금 열기">☰</button>
   <h1 id="month"></h1>
   <button id="menu" class="icon local-only" data-in="month fund" aria-label="메뉴">⋯</button>
 </header>
-<nav id="tabs" data-in="month fund" aria-label="돈의 종류"></nav>
+<nav id="tabs" data-in="month fund" aria-label="고정한 항목"></nav>
 <main>
   <section id="install" class="notice" data-in="month" hidden>
     <details id="install-more" open>

@@ -148,6 +148,9 @@ dialog select { height: 49px; }
 .pin[aria-pressed="true"] { color: var(--accent); }
 .pin[aria-pressed="true"] svg { fill: currentColor; transform: none; }
 #pinned-area { margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+#sidebar .next { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+#funds-empty { padding: 0 12px 4px; }
+.month-list .handle { width: 40px; height: 44px; }
 #backdrop { position: fixed; inset: 0; z-index: 1; background: rgb(0 0 0 / .45); display: none; }
 .drawer-open { overflow: hidden; }
 .drawer-open #sidebar { visibility: visible; transform: none; }

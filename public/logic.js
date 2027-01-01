@@ -9,9 +9,7 @@ export function followingMonth(id) {
   return monthId(new Date(y, m, 1));
 }
 
-export const BASE_NAME = 'base'; // 월별 화면 탭의 처음 이름
-
-export const emptyMonth = (id) => ({ id, cash: null, card: null, items: [] });
+export const emptyMonth = (id) => ({ id, cash: null, card: null, pin: 0, items: [] });
 
 // 항목에서 지출한 금액과 남은 금액. paid는 다 지출한 것이고, 일부만 지출했으면 그 금액이 spent에 있다.
 // 체크했다가 풀면 이전의 일부 금액으로 돌아가도록 paid여도 spent는 지우지 않는다.
@@ -58,13 +56,39 @@ export function applyTemplate(month, template) {
 }
 
 // 월별 기록과 따로 관리하는 돈. 총액은 고정이므로 계획 전체를 빼고, 체크는 쓴 금액만 구분한다.
-export const newFund = (name) => ({ id: newId(), name, amount: null, items: [] });
+export const newFund = (name) => ({ id: newId(), name, amount: null, pin: 0, items: [] });
 
 export function summarizeFund(fund) {
   const sum = (items) => items.reduce((total, i) => total + i.amount, 0);
   const received = fund.amount ?? 0;
   const planned = sum(fund.items);
   return { received, planned, left: received - planned, balance: received - fund.items.reduce((total, i) => total + spentOf(i), 0) };
+}
+
+const move = (array, from, to) => { array.splice(to, 0, ...array.splice(from, 1)); };
+
+// ---------- 고정 ----------
+// 고정한 달과 별도 자금은 화면 위에 알약으로 나온다. pin은 1부터 매기는 알약 순서이고 0은 고정하지 않은 것이다.
+export const pinnedList = (state) => [...state.months, ...state.funds].filter((x) => x.pin > 0).sort((a, b) => a.pin - b.pin);
+
+const renumber = (list) => list.forEach((x, i) => { x.pin = i + 1; });
+const isMonth = (x) => 'cash' in x;
+
+// 새로 고정한 달은 별도 자금과 더 이전 달보다 앞에, 별도 자금은 맨 뒤에 들어간다.
+export function setPin(state, target, on) {
+  const list = pinnedList(state).filter((x) => x !== target);
+  if (on) {
+    const at = isMonth(target) ? list.findIndex((x) => !isMonth(x) || x.id < target.id) : -1;
+    list.splice(at < 0 ? list.length : at, 0, target);
+  }
+  target.pin = 0;
+  renumber(list);
+}
+
+export function movePin(state, from, to) {
+  const list = pinnedList(state);
+  move(list, from, to);
+  renumber(list);
 }
 
 // ---------- 그룹 ----------
@@ -86,8 +110,6 @@ export function visibleRows(items, collapsed) {
     ? [{ group, hidden: group.items }]
     : [{ group, hidden: [] }, ...group.items.map((item) => ({ item }))]));
 }
-
-const move = (array, from, to) => { array.splice(to, 0, ...array.splice(from, 1)); };
 
 export function moveGroup(items, from, to) {
   const groups = groupItems(items);
@@ -171,7 +193,7 @@ export function validate(data) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m?.id) || ids.has(m.id) || !isItems(m.items)) return null;
     if (![m.cash, m.card].every((v) => v === null || isMoney(v))) return null;
     ids.add(m.id);
-    months.push({ id: m.id, cash: m.cash, card: m.card, pinned: m.pinned === true, items: copyItems(m.items) });
+    months.push({ id: m.id, cash: m.cash, card: m.card, pin: m.pin, pinned: m.pinned, items: copyItems(m.items) });
   }
   months.sort((a, b) => a.id.localeCompare(b.id));
   // 템플릿이 생기기 전의 기록은 가장 최근 달의 고정 지출을 템플릿으로 삼는다.
@@ -181,9 +203,17 @@ export function validate(data) {
   const funds = data.funds ?? [];
   if (!Array.isArray(funds)) return null;
   if (!funds.every((f) => typeof f?.name === 'string' && (f.amount === null || isMoney(f.amount)) && isItems(f.items))) return null;
-  return {
+  const result = {
     version: 1, template, months,
-    baseName: (typeof data.baseName === 'string' && data.baseName.trim()) || BASE_NAME,
-    funds: funds.map((f) => ({ id: newId(), name: f.name, amount: f.amount, items: copyItems(f.items) })),
+    funds: funds.map((f) => ({ id: newId(), name: f.name, amount: f.amount, pin: f.pin, items: copyItems(f.items) })),
   };
+  // 고정 순서를 1부터 다시 매긴다. 순서가 생기기 전의 기록은 가장 최근 달과 고정한 달(최근 달 먼저), 별도 자금 모두의 차례로 고정한다.
+  // 그때는 월별 화면과 별도 자금이 늘 알약으로 보였기 때문이다.
+  const legacy = [...[...months].reverse().filter((m) => m.pin === undefined && (m.pinned === true || m === months.at(-1))),
+    ...result.funds.filter((f) => f.pin === undefined)];
+  const ranked = [...months, ...result.funds].filter((x) => Number.isSafeInteger(x.pin) && x.pin > 0).sort((a, b) => a.pin - b.pin);
+  for (const x of [...months, ...result.funds]) x.pin = 0;
+  for (const m of months) delete m.pinned;
+  renumber([...ranked, ...legacy]);
+  return result;
 }

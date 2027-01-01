@@ -1,8 +1,7 @@
 import {
-  BASE_NAME,
   monthId, followingMonth, emptyMonth, summarize, createMonth, applyTemplate, newFund, summarizeFund,
   payCard, parseAmount, parseSheet, mergeItems, validate, newId, groupItems, visibleRows, moveGroup, moveRow,
-  spentOf, leftOf, setSpent, setAmount,
+  spentOf, leftOf, setSpent, setAmount, pinnedList, setPin, movePin,
 } from './logic.js';
 import { exportXlsx, importXlsx, BackupError } from './backup.js';
 import { isIOSDevice, needsChrome, chromeLink, kakaoExternalLink } from './browser.js';
@@ -12,6 +11,7 @@ const KEY = 'budget';
 const $ = (id) => document.getElementById(id);
 const won = (n) => `${n < 0 ? '-' : ''}₩${Math.abs(n).toLocaleString('ko-KR')}`;
 const monthName = (id) => `${id.slice(0, 4)}년 ${Number(id.slice(5))}월`;
+const shortMonth = (id) => id.replace('-', '.'); // 2026.12
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -30,7 +30,7 @@ function load() {
     localStorage.setItem(`${KEY}-damaged-${Date.now()}`, raw);
     alert('저장된 내용을 읽지 못했어요. 백업 파일이 있다면 메뉴에서 불러와 주세요.');
   }
-  return { version: 1, baseName: BASE_NAME, template: { items: [] }, months: [emptyMonth(monthId())], funds: [] };
+  return { version: 1, template: { items: [] }, months: [{ ...emptyMonth(monthId()), pin: 1 }], funds: [] };
 }
 
 let state = load();
@@ -128,7 +128,7 @@ function render() {
     node.classList.toggle('off', !node.dataset.in.split(' ').includes(where));
 
   $('month').textContent = where === 'fund' ? fund().name : where === 'template' ? '고정 지출 템플릿' : monthName(month.id);
-  renderMonths();
+  renderSidebar();
   renderTabs();
 
   const money = where === 'fund' ? summarizeFund(fund()) : summarize(month);
@@ -273,28 +273,57 @@ function groupRow(group, canEdit) {
 
 const PIN = '<svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4z"/><path d="M12 15v6"/></svg>';
 
-function renderMonths() {
-  const pinned = [];
-  const others = [];
-  state.months.forEach((month, i) => {
-    const open = el('button', { className: 'month', onclick: () => { index = i; setDrawer(false); show('month'); } },
-      el('span', { textContent: monthName(month.id) }),
-      el('span', { className: 'label', textContent: `여분 ${won(summarize(month).spare)}` }));
-    if (i === index && kind() === 'month') open.setAttribute('aria-current', 'page');
-    const pin = el('button', { className: 'pin local-only', innerHTML: PIN });
-    pin.dataset.pin = month.id;
-    pin.setAttribute('aria-label', `${monthName(month.id)} 고정`);
-    pin.setAttribute('aria-pressed', month.pinned === true);
-    pin.onclick = () => {
-      month.pinned = !month.pinned;
-      commit();
-      document.querySelector(`[data-pin="${month.id}"]`).focus({ preventScroll: true });
-    };
-    (month.pinned ? pinned : others).unshift(el('li', {}, open, pin)); // 최근 달이 위로
-  });
+const isMonth = (x) => state.months.includes(x);
+const titleOf = (x) => (isMonth(x) ? monthName(x.id) : x.name);
+const pinKey = (x) => (isMonth(x) ? `m:${x.id}` : `f:${state.funds.indexOf(x)}`); // 자금 id는 연결된 기기에서 바뀌므로 순서로
+
+function openEntry(x) {
+  setDrawer(false);
+  if (!isMonth(x)) return show(x.id);
+  index = state.months.indexOf(x);
+  show('month');
+}
+
+const isOpen = (x) => (isMonth(x) ? kind() === 'month' && current() === x : view === x.id);
+
+// 사이드바의 한 줄: 달이나 별도 자금을 열고, 고정하고, 고정한 것은 순서를 바꾼다.
+function sideRow(x, position) {
+  const open = el('button', { className: 'month', onclick: () => openEntry(x) },
+    el('span', { textContent: titleOf(x) }),
+    el('span', { className: 'label', textContent: isMonth(x) ? `여분 ${won(summarize(x).spare)}` : `남은 금액 ${won(summarizeFund(x).left)}` }));
+  if (isOpen(x)) open.setAttribute('aria-current', 'page');
+  const key = pinKey(x);
+  const pin = el('button', { className: 'pin local-only', innerHTML: PIN });
+  pin.dataset.pin = key;
+  pin.setAttribute('aria-label', `${titleOf(x)} 위에 고정`);
+  pin.setAttribute('aria-pressed', x.pin > 0);
+  pin.onclick = () => {
+    setPin(state, x, !(x.pin > 0));
+    commit();
+    [...document.querySelectorAll('[data-pin]')].find((n) => n.dataset.pin === key)?.focus({ preventScroll: true });
+  };
+  const row = el('li', {}, open, pin);
+  if (position !== undefined && pinnedList(state).length > 1) {
+    const handle = dragHandle(`p:${key}`, titleOf(x), () => ({
+      list: $('pinned'), scroller: $('sidebar'),
+      units: [...$('pinned').children].map((li) => [li]),
+      from: position,
+      drop: (to) => movePin(state, position, to),
+    }));
+    handle.classList.add('local-only');
+    row.append(handle);
+  }
+  return row;
+}
+
+function renderSidebar() {
+  const pinned = pinnedList(state);
   $('pinned-area').hidden = !pinned.length;
-  $('pinned').replaceChildren(...pinned);
-  $('months').replaceChildren(...others);
+  $('pinned').replaceChildren(...pinned.map(sideRow));
+  $('months').replaceChildren(...state.months.filter((m) => !(m.pin > 0)).reverse().map((m) => sideRow(m))); // 최근 달이 위로
+  const funds = state.funds.filter((f) => !(f.pin > 0));
+  $('funds').replaceChildren(...funds.map((f) => sideRow(f)));
+  $('funds-empty').hidden = state.funds.length > 0;
 }
 
 // ---------- 월 목록 서랍 (좁은 화면) ----------
@@ -309,20 +338,21 @@ function setDrawer(open) {
 $('open-months').onclick = () => setDrawer(true);
 $('backdrop').onclick = () => setDrawer(false);
 $('new-month').onclick = () => { setDrawer(false); newMonth(); };
+$('new-fund').onclick = () => { setDrawer(false); addFund(); };
 wide.addEventListener('change', () => setDrawer(false));
 addEventListener('keydown', (e) => { if (e.key === 'Escape') setDrawer(false); });
 
+// 고정한 달과 별도 자금만 알약으로 보인다. 순서는 사이드바에서 바꾼다.
 function renderTabs() {
-  const tab = (textContent, id) => {
-    const button = el('button', { textContent, onclick: () => show(id) });
-    if (view === id) button.setAttribute('aria-current', 'page');
+  const pills = pinnedList(state).map((x) => {
+    const button = el('button', { textContent: isMonth(x) ? shortMonth(x.id) : x.name, onclick: () => openEntry(x) });
+    if (isMonth(x)) button.setAttribute('aria-label', monthName(x.id));
+    if (isOpen(x)) button.setAttribute('aria-current', 'page');
     return button;
-  };
-  const add = el('button', { textContent: '+', onclick: addFund });
-  add.setAttribute('aria-label', '별도 자금 추가');
-  add.className = 'local-only';
+  });
   const { scrollLeft } = $('tabs');
-  $('tabs').replaceChildren(tab(state.baseName, 'month'), ...state.funds.map((f) => tab(f.name, f.id)), add);
+  $('tabs').hidden = !pills.length;
+  $('tabs').replaceChildren(...pills);
   $('tabs').scrollLeft = scrollLeft;
 }
 
@@ -341,7 +371,7 @@ function dragHandle(key, label, plan) {
     if (!units[from + step]) return;
     drop(from + step);
     commit();
-    [...document.querySelectorAll('.handle')].find((n) => n.dataset.key === key)?.focus();
+    [...document.querySelectorAll('.handle')].find((n) => n.dataset.key === key)?.focus({ preventScroll: true });
   };
   return handle;
 }
@@ -349,7 +379,8 @@ function dragHandle(key, label, plan) {
 let dragging = false;
 
 // 끄는 줄은 손을 따라가고, 나머지 줄은 옆으로 비켜서며 빈자리를 만든다. 순서는 놓을 때 한 번만 바꾼다.
-function startDrag(start, handle, { units, from, drop }) {
+// list는 줄이 든 목록, scroller는 끄는 동안 굴릴 곳(기본은 화면 전체)이다.
+function startDrag(start, handle, { units, from, drop, list = $('items'), scroller = document.scrollingElement }) {
   start.preventDefault();
   if (dragging) return;
   dragging = true;
@@ -357,14 +388,14 @@ function startDrag(start, handle, { units, from, drop }) {
   const shiftUnit = (unit, transform) => { for (const li of unit) li.style.transform = transform; };
   const { top, height } = boxes[from];
   const last = boxes.at(-1);
-  const startY = start.clientY + scrollY;
+  const startY = start.clientY + scroller.scrollTop;
   let y = start.clientY;
   let to = from;
   let moved = false;
   let frame;
 
   const place = () => {
-    const delta = Math.min(Math.max(y + scrollY - startY, boxes[0].top - top), last.top + last.height - height - top);
+    const delta = Math.min(Math.max(y + scroller.scrollTop - startY, boxes[0].top - top), last.top + last.height - height - top);
     shiftUnit(units[from], `translateY(${delta}px)`);
     // 끄는 줄의 앞쪽 끝이 이웃 줄의 가운데를 넘으면 자리를 바꾼다.
     const passed = (box, i) => {
@@ -379,8 +410,8 @@ function startDrag(start, handle, { units, from, drop }) {
     });
   };
   const follow = () => {
-    if (moved && y < 80) scrollBy(0, -8);
-    else if (moved && y > innerHeight - 80) scrollBy(0, 8);
+    if (moved && y < 80) scroller.scrollBy(0, -8);
+    else if (moved && y > innerHeight - 80) scroller.scrollBy(0, 8);
     place();
     frame = requestAnimationFrame(follow);
   };
@@ -394,13 +425,13 @@ function startDrag(start, handle, { units, from, drop }) {
     shiftUnit(units[from], `translateY(${distance}px)`);
     setTimeout(() => {
       dragging = false;
-      $('items').classList.remove('sorting');
+      list.classList.remove('sorting');
       if (to !== from) drop(to);
       commit();
     }, 180);
   };
   handle.setPointerCapture(start.pointerId);
-  $('items').classList.add('sorting');
+  list.classList.add('sorting');
   for (const li of units[from]) li.classList.add('dragging');
   handle.onpointermove = (e) => { y = e.clientY; moved ||= Math.abs(y - start.clientY) > 4; };
   handle.onpointerup = handle.onpointercancel = finish;
@@ -597,7 +628,7 @@ $('menu').onclick = () => {
   ];
   const entries = fund()
     ? [entry('이름 바꾸기', renameTab), entry(`${fund().name} 삭제`, deleteFund, 'danger')]
-    : [entry('고정 지출 템플릿', () => show('template')), entry(`'${state.baseName}' 이름 바꾸기`, renameTab),
+    : [entry('고정 지출 템플릿', () => show('template')),
       ...(state.months.length > 1 ? [entry(`${monthName(current().id)} 삭제`, deleteMonth, 'danger')] : [])];
   openDialog('메뉴', el('div', { className: 'menu' }, themePicker(), ...entries, ...backup));
 };
@@ -621,7 +652,9 @@ function newMonth() {
     onSubmit() {
       const id = `${years.value}-${months.value.padStart(2, '0')}`;
       if (!state.months.some((m) => m.id === id)) {
-        state.months.push(createMonth(state.months, state.template, id));
+        const added = createMonth(state.months, state.template, id);
+        state.months.push(added);
+        setPin(state, added, true); // 새 달은 바로 알약으로 보이게 고정한다
         state.months.sort((a, b) => a.id.localeCompare(b.id));
       }
       index = state.months.findIndex((m) => m.id === id);
@@ -646,16 +679,15 @@ function nameForm(title, value, onSave) {
 
 function renameTab() {
   const target = fund();
-  nameForm('이름 바꾸기', target ? target.name : state.baseName, (text) => {
-    if (target) target.name = text;
-    else state.baseName = text;
-  });
+  nameForm('이름 바꾸기', target.name, (text) => { target.name = text; });
 }
 
+// 새 별도 자금은 바로 알약으로 보이게 고정한다.
 function addFund() {
   nameForm('별도 자금 추가', '', (text) => {
     const added = newFund(text);
     state.funds.push(added);
+    setPin(state, added, true);
     view = added.id;
     editing = false;
   });
